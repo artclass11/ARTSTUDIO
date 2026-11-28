@@ -1,80 +1,59 @@
 @import "tailwindcss";
-@plugin "@tailwindcss/typography";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Manrope", ui-sans-serif, system-ui, sans-serif;
 }
 
-body {
-  background-color: #05070a;
-  color: #f8fafc;
+:root {
   font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  color: #eeefe9;
+  background: #10110f;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
 }
 
-h1, h2, h3, h4 {
-  font-family: var(--font-display);
-}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #10110f; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+::selection { background: #d4f36c; color: #171a12; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #373a32; border-radius: 20px; }
+::-webkit-scrollbar-track { background: #10110f; }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+.display-font { font-family: var(--font-display); }
+.panel { background: #181a16; border: 1px solid #30332b; border-radius: 18px; }
+.field {
+  width: 100%;
+  background: #11130f;
+  border: 1px solid #373a32;
+  border-radius: 11px;
+  color: #f4f5ee;
+  padding: 11px 13px;
+  outline: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
-
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.field:focus { border-color: #c8e76a; box-shadow: 0 0 0 3px #c8e76a18; }
+.field::placeholder { color: #777b70; }
+.btn-primary {
+  background: #d6f17c;
+  color: #151810;
+  border: 1px solid #d6f17c;
+  border-radius: 11px;
+  padding: 10px 15px;
+  font-weight: 700;
+  transition: transform .15s ease, background .15s ease;
 }
-::-webkit-scrollbar-track {
-  background: #05070a;
+.btn-primary:hover { background: #e0fa8a; transform: translateY(-1px); }
+.btn-primary:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.btn-quiet {
+  color: #dfe1d9;
+  background: #22251e;
+  border: 1px solid #373a32;
+  border-radius: 11px;
+  padding: 10px 13px;
 }
-::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #334155;
-}
-
-@media print {
-  body {
-    background-color: #000000 !important;
-    color: #ffffff !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  @page {
-    margin: 2cm;
-  }
-}
-
-/* PDF Export Styles (No Tailwind colors to avoid html2canvas oklch errors) */
-.pdf-export {
-  background-color: #000000;
-  color: #cccccc;
-  font-family: "DM Sans", sans-serif;
-  padding: 40px;
-  width: 800px;
-}
-.pdf-export h1, .pdf-export h2, .pdf-export h3, .pdf-export h4 {
-  color: #ffffff;
-  font-weight: 500;
-  margin-top: 24px;
-  margin-bottom: 12px;
-}
-.pdf-export h1 { font-size: 32px; border-bottom: 1px solid #333333; padding-bottom: 12px; }
-.pdf-export h2 { font-size: 24px; border-bottom: 1px solid #222222; padding-bottom: 8px; }
-.pdf-export h3 { font-size: 20px; }
-.pdf-export p { margin-bottom: 16px; line-height: 1.6; }
-.pdf-export strong { color: #ffffff; font-weight: 600; }
-.pdf-export ul, .pdf-export ol { margin-bottom: 16px; padding-left: 24px; }
-.pdf-export li { margin-bottom: 8px; }
-.pdf-export a { color: #ffffff; text-decoration: underline; }
-.pdf-export table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
-.pdf-export th, .pdf-export td { border: 1px solid #333333; padding: 8px; text-align: left; }
-.pdf-export th { background-color: #111111; color: #ffffff; }
-.pdf-export blockquote { border-left: 2px solid #333333; padding-left: 16px; color: #999999; font-style: italic; }
+.btn-quiet:hover { border-color: #73796a; background: #292d24; }
+.eyebrow { color: #a8ae9b; font-size: 11px; letter-spacing: .13em; text-transform: uppercase; font-weight: 700; }
+.muted { color: #9da294; }

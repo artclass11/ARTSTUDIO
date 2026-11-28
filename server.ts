@@ -1,446 +1,426 @@
-import express from 'express';
-import fs from 'fs';
-import path from 'path';
-import cron from 'node-cron';
-import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import dotenv from 'dotenv';
-import {
-  getAutomationSettings,
-  getPipelineRun,
-  listPipelineRuns,
-  updateAutomationSettings,
-  updatePipelineRun,
-  VIDEOS_DIR,
-} from './server/db.js';
-import {
-  getActiveRunId,
-  initScheduler,
-  rescheduleAutomationJob,
-  triggerDailyPipeline,
-} from './server/pipeline.js';
-import {
-  createYouTubeAuthUrl,
-  disconnectYouTube,
-  getPublicYouTubeStatus,
-  handleYouTubeOAuthCallback,
-  uploadVideoToYouTube,
-} from './server/youtube.js';
+import express from "express";
+import path from "node:path";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import Database from "better-sqlite3";
+import cron from "node-cron";
+import dotenv from "dotenv";
+import { createServer as createViteServer } from "vite";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 dotenv.config();
 
-// Initialize Gemini SDK with User-Agent heading telemetry
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    }
+type ProviderKind = "openai-compatible" | "anthropic" | "google" | "ollama";
+type Brand = {
+  businessName: string; industry: string; description: string; audience: string;
+  location: string; tone: string; language: string; goal: string; website: string;
+  contactHandle: string; cta: string; primaryColor: string; offers: string;
+};
+type ProviderRow = {
+  id: string; name: string; kind: ProviderKind; base_url: string; model: string;
+  key_enc: string; key_iv: string; key_tag: string; created_at: string;
+};
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const dataDir = path.resolve(process.cwd(), "data");
+fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = process.env.ARTSTUDIO_DB_PATH || path.join(dataDir, "artstudio.db");
+const db = new Database(dbPath);
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+db.exec(\`
+  CREATE TABLE IF NOT EXISTS brand_profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ai_providers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+    base_url TEXT NOT NULL, model TEXT NOT NULL,
+    key_enc TEXT NOT NULL, key_iv TEXT NOT NULL, key_tag TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS mcp_servers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL,
+    token_enc TEXT NOT NULL DEFAULT '', token_iv TEXT NOT NULL DEFAULT '',
+    token_tag TEXT NOT NULL DEFAULT '', tools_json TEXT NOT NULL DEFAULT '[]',
+    checked_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS content_items (
+    id TEXT PRIMARY KEY, platform TEXT NOT NULL, format TEXT NOT NULL,
+    brief TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL, scheduled_at TEXT, published_at TEXT,
+    platform_url TEXT, platform_post_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+  );
+\`);
+
+const defaultBrand: Brand = {
+  businessName: "Your business",
+  industry: "Local business",
+  description: "Tell ARTSTUDIO what your business does and what makes it special.",
+  audience: "People who may need your products or services",
+  location: "",
+  tone: "Friendly and clear",
+  language: "English",
+  goal: "Get more enquiries",
+  website: "",
+  contactHandle: "@amormagics",
+  cta: "Message us to learn more",
+  primaryColor: "#d6f17c",
+  offers: ""
+};
+const savedBrand = db.prepare("SELECT payload FROM brand_profile WHERE id = 1").get() as {payload:string} | undefined;
+if (!savedBrand) {
+  db.prepare("INSERT INTO brand_profile (id, payload, updated_at) VALUES (1, ?, ?)").run(JSON.stringify(defaultBrand), new Date().toISOString());
+}
+
+function encryptionKey(): Buffer {
+  const value = process.env.APP_ENCRYPTION_KEY || "";
+  if (!/^[a-fA-F0-9]{64}$/.test(value)) {
+    throw new Error("Set APP_ENCRYPTION_KEY to a 64-character hex key. Generate one with: openssl rand -hex 32");
   }
+  return Buffer.from(value, "hex");
+}
+function seal(value: string) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return { enc: encrypted.toString("base64"), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64") };
+}
+function unseal(enc: string, iv: string, tag: string): string {
+  if (!enc) return "";
+  const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(enc, "base64")), decipher.final()]).toString("utf8");
+}
+function getBrand(): Brand {
+  const row = db.prepare("SELECT payload FROM brand_profile WHERE id = 1").get() as {payload:string};
+  return { ...defaultBrand, ...JSON.parse(row.payload) };
+}
+function jsonError(res: express.Response, error: unknown, status = 400) {
+  const message = error instanceof Error ? error.message : "Unexpected error";
+  return res.status(status).json({ error: message });
+}
+function getProvider(id: string): ProviderRow {
+  const row = db.prepare("SELECT * FROM ai_providers WHERE id = ?").get(id) as ProviderRow | undefined;
+  if (!row) throw new Error("AI provider not found. Add a provider in AI & tools first.");
+  return row;
+}
+function providerKey(row: ProviderRow) {
+  return unseal(row.key_enc, row.key_iv, row.key_tag);
+}
+
+async function readProviderResponse(response: Response) {
+  const text = await response.text();
+  if (!response.ok) throw new Error("AI provider returned " + response.status + ": " + text.slice(0, 500));
+  let data: any;
+  try { data = JSON.parse(text); } catch { throw new Error("AI provider returned an unreadable response."); }
+  return data;
+}
+async function generateWithProvider(row: ProviderRow, system: string, prompt: string): Promise<string> {
+  const key = providerKey(row);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
+  try {
+    if (row.kind === "anthropic") {
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: row.model, max_tokens: 2600, system, messages: [{ role: "user", content: prompt }] })
+      });
+      const data = await readProviderResponse(response);
+      return (data.content || []).filter((part:any) => part.type === "text").map((part:any) => part.text).join("\\n");
+    }
+    if (row.kind === "google") {
+      const model = encodeURIComponent(row.model);
+      const endpoint = row.base_url || "https://generativelanguage.googleapis.com/v1beta";
+      const response = await fetch(endpoint.replace(/\\/$/, "") + "/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
+        method: "POST", signal: controller.signal, headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.75, maxOutputTokens: 2600, responseMimeType: "application/json" }
+        })
+      });
+      const data = await readProviderResponse(response);
+      return (data.candidates?.[0]?.content?.parts || []).map((part:any) => part.text || "").join("\\n");
+    }
+    const defaultBase = row.kind === "ollama" ? "http://127.0.0.1:11434/v1" : "https://api.openai.com/v1";
+    const base = (row.base_url || defaultBase).replace(/\\/$/, "");
+    const endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+    const headers: Record<string,string> = { "content-type": "application/json" };
+    if (key) headers.Authorization = "Bearer " + key;
+    const response = await fetch(endpoint, {
+      method: "POST", signal: controller.signal, headers,
+      body: JSON.stringify({
+        model: row.model, temperature: 0.75,
+        response_format: { type: "json_object" },
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }]
+      })
+    });
+    const data = await readProviderResponse(response);
+    return data.choices?.[0]?.message?.content || "";
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function extractJson(text: string): any {
+  const cleaned = text.trim().replace(/^\\s*\\x60\\x60\\x60(?:json)?/i, "").replace(/\\x60\\x60\\x60\\s*$/, "");
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("The model did not return the requested structured content. Try another model or simplify the brief.");
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+function contentSystem(brand: Brand, format: string, platform: string) {
+  return [
+    "You are ARTSTUDIO, a thoughtful brand content director for small and growing businesses.",
+    "Create useful, specific, publish-ready content. Do not invent prices, product specifications, testimonials, awards, guarantees, statistics or claims.",
+    "Use the supplied brand profile as the source of truth. If critical details are missing, use clear neutral wording rather than making assumptions.",
+    "Write for the selected platform and format. Make the opening strong and human. Avoid generic AI phrases, empty hype and excessive emoji.",
+    "Follow the chosen language. Keep the CTA natural and use the brand's CTA/contact information where it fits.",
+    "For medical, financial, legal or safety-related businesses, avoid guarantees and unsupported advice; use factual, cautious language.",
+    "Return ONLY valid JSON with this schema: {title:string, hook:string, caption:string, hashtags:string[], cta:string, script:string, visualDirection:string, slides:{heading:string,body:string}[]}.",
+    "For carousel, create 5 to 7 slides. For a reel or short video, write a spoken script and visual direction. For a single post or story, slides may be empty.",
+    "Brand profile: " + JSON.stringify(brand),
+    "Requested platform: " + platform + ". Requested format: " + format + "."
+  ].join("\\n");
+}
+async function connectMcp(url: string, bearerToken = "") {
+  const parsed = new URL(url);
+  const local = ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) {
+    throw new Error("MCP endpoints must use HTTPS. HTTP is allowed only for localhost testing.");
+  }
+  const client = new Client({ name: "ARTSTUDIO", version: "0.1.0" });
+  const transport = new StreamableHTTPClientTransport(parsed, {
+    requestInit: { headers: bearerToken ? { Authorization: "Bearer " + bearerToken } : {} }
+  });
+  await client.connect(transport);
+  return { client, transport };
+}
+async function publishViaBridge(item: any) {
+  const endpoint = process.env.SOCIAL_PUBLISH_WEBHOOK_URL;
+  if (!endpoint) throw new Error("Publishing is not connected yet. Set SOCIAL_PUBLISH_WEBHOOK_URL to your approved publishing bridge.");
+  const url = new URL(endpoint);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) {
+    throw new Error("The publishing bridge must use HTTPS (localhost is allowed for testing).");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST", signal: controller.signal,
+      headers: {
+        "content-type": "application/json",
+        ...(process.env.SOCIAL_PUBLISH_WEBHOOK_TOKEN ? { Authorization: "Bearer " + process.env.SOCIAL_PUBLISH_WEBHOOK_TOKEN } : {})
+      },
+      body: JSON.stringify({
+        event: "artstudio.publish",
+        contentId: item.id,
+        workspaceId: "local",
+        platform: item.platform,
+        format: item.format,
+        brief: item.brief,
+        payload: JSON.parse(item.payload_json),
+        brand: getBrand()
+      })
+    });
+    const bodyText = await response.text();
+    let body: any = {};
+    try { body = JSON.parse(bodyText); } catch {}
+    if (!response.ok) throw new Error("Publishing bridge returned " + response.status + ": " + bodyText.slice(0, 300));
+    return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.use(express.json({ limit: "2mb" }));
+app.get("/api/health", (_req, res) => res.json({
+  ok: true, app: "ARTSTUDIO", version: "0.1.0",
+  encryptionConfigured: /^[a-fA-F0-9]{64}$/.test(process.env.APP_ENCRYPTION_KEY || ""),
+  publishingConfigured: Boolean(process.env.SOCIAL_PUBLISH_WEBHOOK_URL)
+}));
+
+app.get("/api/brand", (_req, res) => res.json(getBrand()));
+app.put("/api/brand", (req, res) => {
+  try {
+    const allowed = Object.keys(defaultBrand) as (keyof Brand)[];
+    const next = { ...getBrand() };
+    for (const key of allowed) {
+      if (typeof req.body?.[key] === "string") (next as any)[key] = String(req.body[key]).slice(0, 2500);
+    }
+    db.prepare("UPDATE brand_profile SET payload = ?, updated_at = ? WHERE id = 1").run(JSON.stringify(next), new Date().toISOString());
+    res.json(next);
+  } catch (error) { jsonError(res, error, 500); }
 });
 
-async function startServer() {
-  const app = express();
-  const PORT = 3000;
+app.get("/api/providers", (_req, res) => {
+  const rows = db.prepare("SELECT id, name, kind, base_url, model, created_at FROM ai_providers ORDER BY created_at DESC").all();
+  res.json(rows);
+});
+app.post("/api/providers", (req, res) => {
+  try {
+    const { name, kind, baseUrl = "", model, apiKey = "" } = req.body || {};
+    const allowed: ProviderKind[] = ["openai-compatible", "anthropic", "google", "ollama"];
+    if (!name || !model || !allowed.includes(kind)) throw new Error("Enter a provider name, supported provider type and model name.");
+    if (kind !== "ollama" && !apiKey) throw new Error("An API key is required for this provider.");
+    const secret = seal(String(apiKey));
+    const id = crypto.randomUUID();
+    db.prepare("INSERT INTO ai_providers (id,name,kind,base_url,model,key_enc,key_iv,key_tag,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(id, String(name).slice(0,80), kind, String(baseUrl).slice(0,400), String(model).slice(0,160), secret.enc, secret.iv, secret.tag, new Date().toISOString());
+    res.status(201).json({ id, name, kind, base_url: baseUrl, model, created_at: new Date().toISOString() });
+  } catch (error) { jsonError(res, error); }
+});
+app.post("/api/providers/:id/test", async (req, res) => {
+  try {
+    const row = getProvider(req.params.id);
+    const reply = await generateWithProvider(row, "Reply with the exact text ARTSTUDIO_READY and nothing else.", "Connection test");
+    res.json({ ok: reply.toUpperCase().includes("ARTSTUDIO_READY"), model: row.model, reply: reply.slice(0,120) });
+  } catch (error) { jsonError(res, error, 502); }
+});
+app.delete("/api/providers/:id", (req, res) => {
+  db.prepare("DELETE FROM ai_providers WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
 
-  app.use(express.json({ limit: '50mb' }));
+app.get("/api/mcp", (_req, res) => {
+  const rows = db.prepare("SELECT id,name,url,tools_json,checked_at FROM mcp_servers ORDER BY checked_at DESC").all() as any[];
+  res.json(rows.map(row => ({ ...row, tools: JSON.parse(row.tools_json) })));
+});
+app.post("/api/mcp/connect", async (req, res) => {
+  let connection: {client:Client;transport:StreamableHTTPClientTransport} | undefined;
+  try {
+    const { name, url, bearerToken = "" } = req.body || {};
+    if (!name || !url) throw new Error("Enter a connection name and MCP server URL.");
+    const validated = new URL(String(url));
+    connection = await connectMcp(validated.toString(), String(bearerToken));
+    const { tools } = await connection.client.listTools();
+    const id = crypto.randomUUID();
+    let token = { enc: "", iv: "", tag: "" };
+    if (bearerToken) token = seal(String(bearerToken));
+    db.prepare("INSERT INTO mcp_servers (id,name,url,token_enc,token_iv,token_tag,tools_json,checked_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run(id, String(name).slice(0,80), validated.toString(), token.enc, token.iv, token.tag, JSON.stringify(tools.map((tool:any) => ({name:tool.name,description:tool.description || "",inputSchema:tool.inputSchema || {}}))), new Date().toISOString());
+    res.status(201).json({ id, name, url: validated.toString(), tools });
+  } catch (error) { jsonError(res, error, 502); }
+  finally { if (connection) { try { await connection.client.close(); } catch {} } }
+});
+app.post("/api/mcp/:id/call", async (req, res) => {
+  let connection: {client:Client;transport:StreamableHTTPClientTransport} | undefined;
+  try {
+    const row = db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(req.params.id) as any;
+    if (!row) throw new Error("MCP server not found.");
+    const token = row.token_enc ? unseal(row.token_enc, row.token_iv, row.token_tag) : "";
+    connection = await connectMcp(row.url, token);
+    const result = await connection.client.callTool({ name: String(req.body?.toolName || ""), arguments: req.body?.arguments || {} });
+    res.json(result);
+  } catch (error) { jsonError(res, error, 502); }
+  finally { if (connection) { try { await connection.client.close(); } catch {} } }
+});
+app.delete("/api/mcp/:id", (req, res) => {
+  db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
 
-  // API Endpoint for secure analytical generation
-  app.post('/api/analyze', async (req, res) => {
-    try {
-      const { query, mode = 'thinking' } = req.body;
-      if (!query || typeof query !== 'string') {
-        return res.status(400).json({ error: 'Query is required and must be a string.' });
-      }
-
-      if (!process.env.GEMINI_API_KEY) {
-        console.error('Missing GEMINI_API_KEY on the server environment.');
-        return res.status(500).json({ error: 'Server key configuration error. Please register GEMINI_API_KEY in Settings > Secrets.' });
-      }
-
-      console.log(`Analyzing: "${query}" using mode: ${mode}`);
-
-      let modelName = 'gemini-3.1-pro-preview';
-      let config: any = {
-        systemInstruction: `You are an elite, highly analytical intelligence system (ASET v1.2). Create an extremely in-depth, expansive, and professional-grade analysis report based on the user's request.
-          
-CRITICAL INSTRUCTIONS:
-1. You MUST use factual, precise, and authentic data. You can handle ANY topic (Finance, Technology, Global Markets, Science, etc.).
-2. Prioritize data from authoritative sources relevant to the query (e.g., SEC filings for finance, institutional research, top-tier news, scientific journals).
-3. Strictly EXCLUDE rumors and unverified sources. DO NOT hallucinate facts or figures. Explicitly state "N/A" if data is unavailable.
-4. Format the output as a highly structured, comprehensive Markdown report with professional terminology and analytical rigor. The report must be extremely detailed and go deeply into the specifics of the query.
-5. Provide specific metrics or KPIs relevant to the topic. If financial, include KPIs like ROE, P/E ratio, Market Cap, YoY growth, and cash flow yield metrics.
-6. Include relevant institutional analytical sections (e.g., "Macroeconomic Context", "Fundamental Drivers", "Key Catalysts", "Risk Factors" or equivalent for non-financial topics).
-7. Maintain an objective, highly analytical, and institutional tone.
-8. SPECIAL DIRECTIVE FOR STOCK & FINANCIAL IN-DEPTH ANALYSIS:
-   - If the query is about analyzing a corporate stock, public company, or financial asset, you MUST evaluate it using global financial and accounting standards (IFRS & US GAAP).
-   - Perform a FORENSIC accounting audit. Do not accept reported Net Income or Book Value at face value.
-   - Direct aggressive focus to the CASH FLOW STATEMENT: operating cash flows, Capex, changes in working capital, free cash flow (FCF), and debt service coverage.
-   - Analyze the Quality of Earnings by comparing Operating Cash Flow to Net Income over time. Identify any aggressive accruals, capitalizations, or misleading non-cash accounting adjustments in the Balance Sheet.
-   - Create a dedicated section named "Forensic Cash Flow & Accruals Analysis" with a detailed reported metrics table containing REAL numbers (rather than simulated assumptions) from recent years.
-9. You MUST output your response in two parts:
-   First, the comprehensive Markdown report. 
-   - If the user asks for a specific number of items, attempt to list ALL of them.
-   - For lists of more than 5 items, you MUST format the data as a beautifully styled Markdown table.
-   - If you cannot accurately find all requested items, state the search limitations explicitly.
-   
-   Second, at the very end of your response, append a JSON block containing the ACTUAL data for a highly aesthetic, Instagram-ready infographic chart.
-   
-If the user queries a single entity/topic, provide a line chart showing a trend.
-If the user queries a list or comparison, provide a comparison chart (Bar chart).
-
-Use this exact JSON structure, replacing the sample data with REAL data:
-\`\`\`json
-{
-  "chartTitle": "CATCHY BOLD INSTAGRAM-READY TITLE",
-  "chartType": "line",
-  "xAxisKey": "year",
-  "chartUnit": "Value/Unit",
-  "series": [
-    { "key": "metric1", "name": "Metric 1", "color": "#ffffff" },
-    { "key": "metric2", "name": "Metric 2", "color": "#888888" }
-  ],
-  "data": [
-    { "year": "2019", "metric1": 100.5, "metric2": 20.1 },
-    { "year": "2020", "metric1": 110.2, "metric2": 25.4 }
-  ],
-  "highlights": [
-    { "label": "Key Metric 1", "value": "123" },
-    { "label": "Key Metric 2", "value": "456" },
-    { "label": "Key Metric 3", "value": "789" },
-    { "label": "Key Metric 4", "value": "012" }
-  ],
-  "keyInsight": "Punchy, Instagram-caption style insight that summarizes the 'So What?' factor."
-}
-\`\`\`
-If chart data is unavailable, provide an empty array for data.`,
-      };
-
-      // Set up sequential attempt configurations using active Gemini models
-      const attempts: { model: string; config: any; description: string }[] = [];
-
-      if (mode === 'thinking') {
-        attempts.push({
-          model: 'gemini-4-hydrogen',
-          config: {
-            systemInstruction: config.systemInstruction,
-            thinkingConfig: {
-              thinkingLevel: ThinkingLevel.HIGH
-            }
-          },
-          description: 'Gemini 4 Hydrogen (Thinking)'
-        });
-
-        attempts.push({
-          model: 'gemini-3.1-flash-lite',
-          config: {
-            systemInstruction: config.systemInstruction,
-          },
-          description: 'Gemini 3.1 Flash Lite'
-        });
-      } else {
-        attempts.push({
-          model: 'gemini-4-hydrogen',
-          config: {
-            systemInstruction: config.systemInstruction,
-            tools: [{ googleSearch: {} }],
-          },
-          description: 'Gemini 4 Hydrogen (Search)'
-        });
-
-        attempts.push({
-          model: 'gemini-3.1-flash-lite',
-          config: {
-            systemInstruction: config.systemInstruction,
-            tools: [{ googleSearch: {} }],
-          },
-          description: 'Gemini 3.1 Flash Lite (Search)'
-        });
-
-        attempts.push({
-          model: 'gemini-4-hydrogen',
-          config: {
-            systemInstruction: config.systemInstruction,
-          },
-          description: 'Gemini 4 Hydrogen (Standard fallback)'
-        });
-      }
-
-      let lastError: any = null;
-      let finalResponseText: string | undefined = undefined;
-      let selectedModelName: string = '';
-
-      for (const attempt of attempts) {
-        try {
-          console.log(`[ASET API] Attempting generation with client module: ${attempt.description}...`);
-          const response = await ai.models.generateContent({
-            model: attempt.model,
-            contents: query,
-            config: attempt.config
-          });
-          
-          if (response && response.text) {
-            finalResponseText = response.text;
-            selectedModelName = attempt.description;
-            console.log(`[ASET API] Success! Response fetched using ${attempt.description}`);
-            break;
-          }
-        } catch (err: any) {
-          console.warn(`[ASET API] Attempt failed with ${attempt.description}:`, err.message || err);
-          lastError = err;
-          // If the error states that API key is invalid/unauthorized (as opposed to quota), we might want to propagate it
-          if (err.status === 'UNAUTHENTICATED' || (err.message && err.message.includes('API key not valid'))) {
-            throw err;
-          }
-        }
-      }
-
-      if (!finalResponseText) {
-        throw lastError || new Error('All high-power model generation fallback structures were exhausted.');
-      }
-
-      res.json({ text: finalResponseText, modelUsed: selectedModelName });
-    } catch (error: any) {
-      console.error('Error invoking Gemini model:', error);
-      
-      const errorStr = (error.message || '').toLowerCase();
-      const statusStr = String(error.status || error.code || '');
-      
-      let isKeyIssue = false;
-      let issueType = 'unknown';
-      let friendlyDetails = '';
-
-      if (errorStr.includes('leaked') || errorStr.includes('compromised')) {
-        isKeyIssue = true;
-        issueType = 'leaked';
-        friendlyDetails = "The Gemini API Key has been flagged as leaked by Google. This occurs when an API key is committed or exposed publicly on platforms like GitHub. You need to replace this key with a fresh one.";
-      } else if (errorStr.includes('quota') || errorStr.includes('rate-limit') || statusStr === '429' || errorStr.includes('resource_exhausted') || errorStr.includes('exhausted')) {
-        isKeyIssue = true;
-        issueType = 'quota';
-        friendlyDetails = "The current Gemini API Key's free tier quota limit has been exceeded (Rate Limit / Resource Exhausted). Please retry in a few seconds, or register a dedicated personal/corporate API key in Secrets.";
-      } else if (errorStr.includes('api key') || errorStr.includes('invalid') || statusStr === '403' || statusStr === 'UNAUTHENTICATED' || errorStr.includes('key not valid')) {
-        isKeyIssue = true;
-        issueType = 'invalid';
-        friendlyDetails = "The configured Gemini API Key is invalid or unauthorized. Please verify you copied and pasted the entire key correctly, and that billing is operational if using enterprise features.";
-      }
-
-      if (isKeyIssue) {
-        return res.status(500).json({
-          error: error.message || 'Database analytics generation failed due to an API Key issue.',
-          isKeyIssue,
-          issueType,
-          details: friendlyDetails
-        });
-      }
-
-      res.status(500).json({ error: error.message || 'Failed to complete analysis request.' });
+app.post("/api/content/generate", async (req, res) => {
+  try {
+    const { providerId, brief, platform = "Instagram", format = "post" } = req.body || {};
+    if (!providerId || !brief || !String(brief).trim()) throw new Error("Choose an AI model and describe what you want to create.");
+    const row = getProvider(String(providerId));
+    const brand = getBrand();
+    const prompt = "Create content for this business brief: " + String(brief).slice(0,3000) +
+      "\\nMake the content specific to the business and audience. Do not make up facts or offers.";
+    const raw = await generateWithProvider(row, contentSystem(brand, String(format), String(platform)), prompt);
+    const payload = extractJson(raw);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO content_items (id,platform,format,brief,payload_json,status,created_at) VALUES (?,?,?,?,?,'draft',?)")
+      .run(id, String(platform), String(format), String(brief).slice(0,3000), JSON.stringify(payload), now);
+    res.status(201).json({ id, platform, format, brief, payload, status: "draft", created_at: now, model: row.model });
+  } catch (error) { jsonError(res, error, 502); }
+});
+app.get("/api/content", (_req, res) => {
+  const rows = db.prepare("SELECT * FROM content_items ORDER BY created_at DESC LIMIT 100").all() as any[];
+  res.json(rows.map(row => ({ ...row, payload: JSON.parse(row.payload_json) })));
+});
+app.post("/api/content/:id/schedule", (req, res) => {
+  try {
+    const scheduledAt = new Date(String(req.body?.scheduledAt || ""));
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now()) throw new Error("Choose a future date and time.");
+    const result = db.prepare("UPDATE content_items SET status='scheduled', scheduled_at=?, last_error=NULL WHERE id=? AND status IN ('draft','waiting_for_connection','awaiting_confirmation')")
+      .run(scheduledAt.toISOString(), req.params.id);
+    if (!result.changes) throw new Error("This content could not be scheduled. Refresh the list and try again.");
+    res.json({ ok: true, scheduledAt: scheduledAt.toISOString() });
+  } catch (error) { jsonError(res, error); }
+});
+async function publishItem(id: string) {
+  const item = db.prepare("SELECT * FROM content_items WHERE id = ?").get(id) as any;
+  if (!item) throw new Error("Content not found.");
+  db.prepare("UPDATE content_items SET status='publishing', last_error=NULL WHERE id=?").run(id);
+  try {
+    const result = await publishViaBridge(item);
+    if (result?.status === "sent" && (result.platformPostId || result.platformUrl)) {
+      db.prepare("UPDATE content_items SET status='sent', published_at=?, platform_url=?, platform_post_id=?, last_error=NULL WHERE id=?")
+        .run(new Date().toISOString(), result.platformUrl || null, result.platformPostId || null, id);
+      return { status: "sent", platformUrl: result.platformUrl || null, platformPostId: result.platformPostId || null };
     }
-  });
-
-  // =========================================================================
-  // Daily Stock Video & YouTube Automation Routes
-  // =========================================================================
-
-  app.get('/api/automation/status', (_req, res) => {
-    try {
-      res.json({
-        settings: getAutomationSettings(),
-        youtube: getPublicYouTubeStatus(),
-        activeRunId: getActiveRunId(),
-        runs: listPipelineRuns(20),
-      });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to read automation status.' });
-    }
-  });
-
-  app.put('/api/automation/settings', (req, res) => {
-    try {
-      const body = req.body || {};
-      const allowedFormats = ['9:16', '16:9'];
-      const allowedVoices = ['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr'];
-      const allowedPrivacy = ['public', 'unlisted', 'private'];
-      const allowedEngines = ['free', 'gemini'];
-
-      if (body.cronExpression !== undefined) {
-        if (typeof body.cronExpression !== 'string' || !cron.validate(body.cronExpression)) {
-          return res.status(400).json({ error: 'Invalid cron expression.' });
-        }
-      }
-      if (body.videoFormat !== undefined && !allowedFormats.includes(body.videoFormat)) {
-        return res.status(400).json({ error: 'Invalid video format.' });
-      }
-      if (body.voiceName !== undefined && !allowedVoices.includes(body.voiceName)) {
-        return res.status(400).json({ error: 'Invalid voice selection.' });
-      }
-      if (body.privacyStatus !== undefined && !allowedPrivacy.includes(body.privacyStatus)) {
-        return res.status(400).json({ error: 'Invalid privacy status.' });
-      }
-      if (body.engineMode !== undefined && !allowedEngines.includes(body.engineMode)) {
-        return res.status(400).json({ error: 'Invalid engine mode.' });
-      }
-
-      const updated = updateAutomationSettings({
-        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
-        cronExpression: typeof body.cronExpression === 'string' ? body.cronExpression.trim() : undefined,
-        timezone: typeof body.timezone === 'string' ? body.timezone.trim().slice(0, 64) : undefined,
-        videoFormat: body.videoFormat,
-        voiceName: body.voiceName,
-        privacyStatus: body.privacyStatus,
-        autoPublishYouTube: typeof body.autoPublishYouTube === 'boolean' ? body.autoPublishYouTube : undefined,
-        customFocus: typeof body.customFocus === 'string' ? body.customFocus.trim().slice(0, 140) : undefined,
-        engineMode: body.engineMode,
-      });
-
-      rescheduleAutomationJob();
-      res.json({ settings: updated });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to save automation settings.' });
-    }
-  });
-
-  app.post('/api/automation/run', async (_req, res) => {
-    try {
-      const run = await triggerDailyPipeline('manual');
-      res.status(202).json({ run });
-    } catch (err: any) {
-      res.status(409).json({ error: err.message || 'Failed to start pipeline run.' });
-    }
-  });
-
-  app.get('/api/automation/runs/:id', (req, res) => {
-    const run = getPipelineRun(req.params.id);
-    if (!run) {
-      return res.status(404).json({ error: 'Run not found.' });
-    }
-    res.json({ run });
-  });
-
-  app.get('/api/automation/videos/:filename', (req, res) => {
-    const filename = req.params.filename;
-    if (!/^aset_daily_[a-f0-9-]+\.mp4$/i.test(filename)) {
-      return res.status(400).json({ error: 'Invalid video filename.' });
-    }
-    const resolvedPath = path.resolve(VIDEOS_DIR, filename);
-    if (!resolvedPath.startsWith(VIDEOS_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
-      return res.status(404).json({ error: 'Video file not found.' });
-    }
-    res.sendFile(resolvedPath);
-  });
-
-  app.post('/api/automation/runs/:id/publish', async (req, res) => {
-    try {
-      const run = getPipelineRun(req.params.id);
-      if (!run || !run.videoFilename || !run.script) {
-        return res.status(404).json({ error: 'Rendered video run not found.' });
-      }
-      const resolvedPath = path.resolve(VIDEOS_DIR, run.videoFilename);
-      if (!resolvedPath.startsWith(VIDEOS_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
-        return res.status(404).json({ error: 'Video file missing on disk.' });
-      }
-      const settings = getAutomationSettings();
-      const uploaded = await uploadVideoToYouTube({
-        filePath: resolvedPath,
-        title: run.script.youtubeTitle || 'Daily Top 2 Stock Market Stories',
-        description: run.script.youtubeDescription || '',
-        tags: run.script.youtubeTags || ['stock market', 'investing'],
-        privacyStatus: settings.privacyStatus,
-      });
-
-      const updated = updatePipelineRun(run.id, {
-        youtubeVideoId: uploaded.videoId,
-        youtubeUrl: uploaded.url,
-        youtubeStatus: settings.privacyStatus,
-        logMessage: { step: 'youtube', message: `Published to YouTube: ${uploaded.url}` },
-      });
-
-      res.json({ run: updated });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || 'YouTube upload failed.' });
-    }
-  });
-
-  app.get('/api/youtube/auth-url', (req, res) => {
-    try {
-      const origin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
-      const result = createYouTubeAuthUrl(origin);
-      res.json(result);
-    } catch (err: any) {
-      res.status(400).json({ error: err.message || 'YouTube OAuth not configured.' });
-    }
-  });
-
-  app.get(['/auth/youtube/callback', '/auth/youtube/callback/'], async (req, res) => {
-    const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const state = typeof req.query.state === 'string' ? req.query.state : '';
-    const errParam = typeof req.query.error === 'string' ? req.query.error : '';
-
-    if (errParam || !code || !state) {
-      const message = errParam || 'Missing authorization code or state.';
-      return res.status(400).send(`<!doctype html><html><body style="background:#090c10;color:#fff;font-family:sans-serif;padding:24px;">
-        <script>
-          if (window.opener) {
-            window.opener.postMessage({ type: 'YOUTUBE_OAUTH_ERROR', error: ${JSON.stringify(message)} }, '*');
-            window.close();
-          }
-        </script>
-        <p>YouTube authorization did not complete: ${message.replace(/</g, '&lt;')}</p>
-      </body></html>`);
-    }
-
-    try {
-      const { channelTitle } = await handleYouTubeOAuthCallback(code, state);
-      res.send(`<!doctype html><html><body style="background:#090c10;color:#fff;font-family:sans-serif;padding:24px;">
-        <script>
-          if (window.opener) {
-            window.opener.postMessage({ type: 'YOUTUBE_OAUTH_SUCCESS', channelTitle: ${JSON.stringify(channelTitle)} }, '*');
-            window.close();
-          } else {
-            window.location.href = '/';
-          }
-        </script>
-        <p>Connected YouTube channel: ${channelTitle.replace(/</g, '&lt;')}. You may close this window.</p>
-      </body></html>`);
-    } catch (err: any) {
-      const msg = err?.message || 'OAuth exchange failed.';
-      res.status(500).send(`<!doctype html><html><body style="background:#090c10;color:#fff;font-family:sans-serif;padding:24px;">
-        <script>
-          if (window.opener) {
-            window.opener.postMessage({ type: 'YOUTUBE_OAUTH_ERROR', error: ${JSON.stringify(msg)} }, '*');
-            window.close();
-          }
-        </script>
-        <p>Error connecting YouTube: ${msg.replace(/</g, '&lt;')}</p>
-      </body></html>`);
-    }
-  });
-
-  app.post('/api/youtube/disconnect', (_req, res) => {
-    disconnectYouTube();
-    res.json({ ok: true });
-  });
-
-  // Vite development or production assets serving
-  if (process.env.NODE_ENV !== "production") {
-    console.log('Mounting development Vite middleware...');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    console.log('Serving production static build contents...');
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    db.prepare("UPDATE content_items SET status='awaiting_confirmation', last_error=? WHERE id=?")
+      .run("Bridge accepted the request but did not return verified sent status and a platform reference.", id);
+    return { status: "awaiting_confirmation", details: result };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Publishing failed";
+    db.prepare("UPDATE content_items SET status='waiting_for_connection', attempts=attempts+1, last_error=? WHERE id=?").run(message, id);
+    throw error;
   }
-
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ASET Server running on http://localhost:${PORT}`);
-    initScheduler();
-  });
 }
+app.post("/api/content/:id/publish", async (req, res) => {
+  try {
+    const result = await publishItem(req.params.id);
+    res.status(result.status === "sent" ? 200 : 202).json(result);
+  } catch (error) { jsonError(res, error, 502); }
+});
+app.get("/api/publishing/status", (_req, res) => res.json({
+  configured: Boolean(process.env.SOCIAL_PUBLISH_WEBHOOK_URL),
+  mode: "webhook-bridge",
+  confirmationRule: "Only a bridge response with status=sent and a platform post ID or URL is recorded as sent."
+}));
 
-startServer();
+async function runDuePosts() {
+  const now = new Date().toISOString();
+  const due = db.prepare("SELECT id FROM content_items WHERE status='scheduled' AND scheduled_at <= ? ORDER BY scheduled_at ASC LIMIT 10").all(now) as {id:string}[];
+  for (const item of due) {
+    const locked = db.prepare("UPDATE content_items SET status='publishing' WHERE id=? AND status='scheduled'").run(item.id);
+    if (!locked.changes) continue;
+    try {
+      const row = db.prepare("SELECT * FROM content_items WHERE id=?").get(item.id) as any;
+      const result = await publishViaBridge(row);
+      if (result?.status === "sent" && (result.platformPostId || result.platformUrl)) {
+        db.prepare("UPDATE content_items SET status='sent',published_at=?,platform_url=?,platform_post_id=?,last_error=NULL WHERE id=?")
+          .run(new Date().toISOString(), result.platformUrl || null, result.platformPostId || null, item.id);
+      } else {
+        db.prepare("UPDATE content_items SET status='awaiting_confirmation',last_error=? WHERE id=?")
+          .run("The bridge did not confirm publication.", item.id);
+      }
+    } catch (error) {
+      db.prepare("UPDATE content_items SET status='waiting_for_connection',attempts=attempts+1,last_error=? WHERE id=?")
+        .run(error instanceof Error ? error.message : "Publishing failed", item.id);
+    }
+  }
+}
+cron.schedule("* * * * *", () => { void runDuePosts(); });
+
+async function start() {
+  if (process.env.NODE_ENV === "production") {
+    app.use(express.static(path.resolve(process.cwd(), "dist")));
+    app.get("*", (_req, res) => res.sendFile(path.resolve(process.cwd(), "dist/index.html")));
+  } else {
+    const vite = await createViteServer({ server: { middlewareMode: true }, appType: "spa" });
+    app.use(vite.middlewares);
+  }
+  app.listen(PORT, "0.0.0.0", () => console.log("ARTSTUDIO is running on http://localhost:" + PORT));
+}
+start().catch(error => { console.error(error); process.exit(1); });

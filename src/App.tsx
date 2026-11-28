@@ -1,774 +1,309 @@
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, Loader2, FileText, Image as ImageIcon, ShieldAlert } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import clsx from 'clsx';
-import { twMerge } from 'tailwind-merge';
-import generatePDF from 'react-to-pdf';
-import { toPng } from 'html-to-image';
-import { ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
-import JSZip from 'jszip';
-import { saveAs } from 'file-saver';
-import PricingModal from './components/PricingModal';
-import AutomationStudio from './components/AutomationStudio';
+import { useEffect, useMemo, useState } from "react";
+import {
+  Sparkles, LayoutTemplate, Building2, Plug, Send, CalendarClock, Copy, Check,
+  Plus, Trash2, ExternalLink, Instagram, Youtube, Facebook, Linkedin, Globe2,
+  LoaderCircle, WandSparkles, MessageCircle, ArrowUpRight, CircleCheck, AlertCircle,
+  Link2, RefreshCw, FileText, Clapperboard, Layers3, Image, Mail, ChevronRight
+} from "lucide-react";
 
-function cn(...inputs: (string | undefined | null | false)[]) {
-  return twMerge(clsx(inputs));
+type Brand = {
+  businessName:string; industry:string; description:string; audience:string; location:string;
+  tone:string; language:string; goal:string; website:string; contactHandle:string; cta:string;
+  primaryColor:string; offers:string;
+};
+type ContentPayload = {
+  title?:string; hook?:string; caption?:string; hashtags?:string[]; cta?:string;
+  script?:string; visualDirection?:string; slides?:{heading:string;body:string}[];
+};
+type ContentItem = {
+  id:string; platform:string; format:string; brief:string; payload:ContentPayload;
+  status:string; created_at:string; scheduled_at?:string; platform_url?:string;
+  last_error?:string; model?:string;
+};
+type Provider = {id:string;name:string;kind:string;base_url:string;model:string};
+type McpServer = {id:string;name:string;url:string;tools:any[]};
+
+const blankBrand:Brand = {
+  businessName:"Your business",industry:"Local business",
+  description:"Tell us what you sell or what service you provide.",
+  audience:"People who may need your products or services",location:"",
+  tone:"Friendly and clear",language:"English",goal:"Get more enquiries",
+  website:"",contactHandle:"@amormagics",cta:"Message us to learn more",
+  primaryColor:"#d6f17c",offers:""
+};
+const platforms = ["Instagram","Facebook","TikTok","YouTube","LinkedIn","X"];
+const formats = [
+  {id:"post",label:"Social post",sub:"Caption + hashtags",icon:FileText},
+  {id:"reel",label:"Reel / Short",sub:"Hook + voiceover script",icon:Clapperboard},
+  {id:"carousel",label:"Carousel",sub:"5–7 slide sequence",icon:Layers3},
+  {id:"story",label:"Story",sub:"Quick vertical story",icon:Image},
+  {id:"ad",label:"Promotion",sub:"Offer-led creative copy",icon:WandSparkles},
+  {id:"email",label:"Email",sub:"Customer email copy",icon:Mail}
+];
+
+async function api<T=any>(url:string, init:RequestInit={}):Promise<T> {
+  const response = await fetch(url,{...init,headers:{"content-type":"application/json",...(init.headers||{})}});
+  const data = await response.json().catch(()=>({}));
+  if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  return data as T;
+}
+function Field({label,children}:{label:string;children:React.ReactNode}) {
+  return <label className="block space-y-2"><span className="text-sm font-medium text-[#dfe2d8]">{label}</span>{children}</label>;
+}
+function Status({value}:{value:string}) {
+  const sent = value === "sent";
+  const running = value === "publishing";
+  return <span className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold " + (sent ? "bg-[#d6f17c]/15 text-[#d6f17c]" : running ? "bg-blue-400/10 text-blue-300" : "bg-[#34372f] text-[#c6cabb]")}>
+    {sent ? <CircleCheck size={12}/> : running ? <LoaderCircle className="animate-spin" size={12}/> : null}
+    {value.replaceAll("_"," ")}
+  </span>;
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<'automation' | 'research'>('automation');
-  const [automationTriggerCount, setAutomationTriggerCount] = useState(0);
-  const [isAutomationRunning, setIsAutomationRunning] = useState(false);
+  const [section,setSection] = useState("create");
+  const [brand,setBrand] = useState<Brand>(blankBrand);
+  const [providers,setProviders] = useState<Provider[]>([]);
+  const [mcpServers,setMcpServers] = useState<McpServer[]>([]);
+  const [items,setItems] = useState<ContentItem[]>([]);
+  const [publishStatus,setPublishStatus] = useState({configured:false,mode:"webhook-bridge"});
+  const [providerId,setProviderId] = useState("");
+  const [platform,setPlatform] = useState("Instagram");
+  const [format,setFormat] = useState("post");
+  const [brief,setBrief] = useState("");
+  const [result,setResult] = useState<ContentItem|null>(null);
+  const [loading,setLoading] = useState(false);
+  const [savingBrand,setSavingBrand] = useState(false);
+  const [message,setMessage] = useState("");
+  const [error,setError] = useState("");
+  const [providerForm,setProviderForm] = useState({name:"",kind:"openai-compatible",baseUrl:"https://api.openai.com/v1",model:"gpt-4.1-mini",apiKey:""});
+  const [mcpForm,setMcpForm] = useState({name:"",url:"",bearerToken:""});
+  const [mcpLoading,setMcpLoading] = useState(false);
+  const [scheduleAt,setScheduleAt] = useState("");
 
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [analysisMode, setAnalysisMode] = useState<'thinking' | 'grounding'>('thinking');
-  const [report, setReport] = useState('');
-  const [chartData, setChartData] = useState<any[]>([]);
-  const [chartConfig, setChartConfig] = useState<any>(null);
-  const [loadingText, setLoadingText] = useState('Initializing secure connection...');
-  const targetRef = useRef<HTMLDivElement>(null);
-  const carouselRef = useRef<HTMLDivElement>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [activeSlide, setActiveSlide] = useState(0);
-  const [keyError, setKeyError] = useState<{ isKeyIssue: boolean; issueType: string; details: string } | null>(null);
-
-  // Pay and Use / GitHub Plan states
-  const [plan, setPlan] = useState<'free' | 'pro' | 'enterprise'>(() => {
-    return (localStorage.getItem('aset_plan') as any) || 'free';
-  });
-  const [remainingCredits, setRemainingCredits] = useState<number>(() => {
-    const saved = localStorage.getItem('aset_credits');
-    return saved !== null ? parseInt(saved, 10) : 3;
-  });
-  const [showPricing, setShowPricing] = useState(false);
-  const [criticalError, setCriticalError] = useState<string | null>(null);
-  const [resolvedModel, setResolvedModel] = useState<string>('');
-  const [errorDetails, setErrorDetails] = useState<string | null>(null);
-
-  const totalSlides = 1 + (chartData && chartData.length > 0 ? 1 : 0) + (chartConfig?.keyInsight ? 1 : 0);
-
-  // Use IntersectionObserver to track the active slide reliably and without infinite update loops
-  useEffect(() => {
-    if (!carouselRef.current || status !== 'success') return;
-    const container = carouselRef.current;
-    
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting && !isExporting) {
-            const slide = entry.target as HTMLElement;
-            const slides = Array.from(container.querySelectorAll('.carousel-slide'));
-            const index = slides.indexOf(slide);
-            if (index !== -1) {
-              setActiveSlide(index);
-            }
-          }
-        });
-      },
-      {
-        root: container,
-        threshold: 0.5,
-      }
-    );
-
-    const slides = container.querySelectorAll('.carousel-slide');
-    slides.forEach((slide) => observer.observe(slide));
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [chartData, chartConfig, isExporting, status]);
-
-  const scrollToSlide = (index: number) => {
-    if (!carouselRef.current) return;
-    const slides = carouselRef.current.querySelectorAll('.carousel-slide');
-    if (slides[index]) {
-      slides[index].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-      setActiveSlide(index);
-    }
+  const refresh = async () => {
+    const [b,p,m,c,s] = await Promise.all([
+      api<Brand>("/api/brand"),api<Provider[]>("/api/providers"),api<McpServer[]>("/api/mcp"),
+      api<ContentItem[]>("/api/content"),api("/api/publishing/status")
+    ]);
+    setBrand(b);setProviders(p);setMcpServers(m);setItems(c);setPublishStatus(s);
+    if (!providerId && p.length) setProviderId(p[0].id);
   };
+  useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
+  const latest = useMemo(()=>items.slice(0,5),[items]);
 
-  const downloadCarousel = async () => {
-    if (!carouselRef.current) return;
+  const saveBrand = async () => {
+    setSavingBrand(true);setError("");setMessage("");
+    try { const saved=await api<Brand>("/api/brand",{method:"PUT",body:JSON.stringify(brand)});setBrand(saved);setMessage("Brand profile saved. New content will use these details."); }
+    catch(e:any){setError(e.message);}
+    finally{setSavingBrand(false);}
+  };
+  const generate = async () => {
+    if (!providerId) {setError("Connect an AI model in AI & tools before creating content.");setSection("connect");return;}
+    if (!brief.trim()) {setError("Describe what you want to create.");return;}
+    setLoading(true);setError("");setMessage("");setResult(null);
     try {
-      setIsExporting(true);
-      const originalSlide = activeSlide;
-      const zip = new JSZip();
-      const slides = carouselRef.current.querySelectorAll('.carousel-slide');
-      
-      for (let i = 0; i < slides.length; i++) {
-        const slide = slides[i] as HTMLElement;
-        // Scroll the slide into view so html-to-image is able to capture the correct rendered style and elements
-        slide.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
-        await new Promise(resolve => setTimeout(resolve, 250));
-        
-        const dataUrl = await toPng(slide, { 
-          quality: 1, 
-          pixelRatio: 3, 
-          backgroundColor: '#030303',
-          style: {
-            margin: '0',
-            padding: '48px',
-            borderRadius: '0',
-            transform: 'none'
-          }
-        });
-        const base64Data = dataUrl.replace(/^data:image\/(png|jpg);base64,/, "");
-        zip.file(`slide_${i + 1}.png`, base64Data, {base64: true});
-      }
-
-      // Restore scroll to the original slide
-      if (slides[originalSlide]) {
-        slides[originalSlide].scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
-        setActiveSlide(originalSlide);
-      }
-
-      const content = await zip.generateAsync({type:"blob"});
-      saveAs(content, `${query.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_carousel.zip`);
-    } catch (err) {
-      console.error('Failed to export carousel:', err);
-    } finally {
-      setIsExporting(false);
-    }
+      const created=await api<ContentItem>("/api/content/generate",{method:"POST",body:JSON.stringify({providerId,brief,platform,format})});
+      setResult(created);await refresh();setMessage("Your content is ready and saved as a draft.");
+    } catch(e:any){setError(e.message);}
+    finally{setLoading(false);}
+  };
+  const copyText = async (value:string) => {
+    await navigator.clipboard.writeText(value);setMessage("Copied to clipboard.");
+  };
+  const saveProvider = async () => {
+    setError("");setMessage("");
+    try {
+      const p=await api<Provider>("/api/providers",{method:"POST",body:JSON.stringify(providerForm)});
+      setProviders(old=>[p,...old]);setProviderId(p.id);setProviderForm({...providerForm,name:"",apiKey:""});
+      setMessage("AI model connected. You can test it below.");
+    } catch(e:any){setError(e.message);}
+  };
+  const testProvider = async (id:string) => {
+    setError("");setMessage("Testing model connection…");
+    try {const r=await api("/api/providers/"+id+"/test",{method:"POST",body:"{}"});setMessage(r.ok?"Model connection works.":"Model responded, but did not return the expected test phrase.");}
+    catch(e:any){setError(e.message);setMessage("");}
+  };
+  const addMcp = async () => {
+    setMcpLoading(true);setError("");setMessage("");
+    try {const server=await api<McpServer>("/api/mcp/connect",{method:"POST",body:JSON.stringify(mcpForm)});setMcpServers(old=>[server,...old]);setMcpForm({name:"",url:"",bearerToken:""});setMessage("MCP server connected. Its tools are now available to inspect.");}
+    catch(e:any){setError(e.message);}
+    finally{setMcpLoading(false);}
+  };
+  const removeProvider = async (id:string) => {try{await api("/api/providers/"+id,{method:"DELETE"});setProviders(old=>old.filter(p=>p.id!==id));if(providerId===id)setProviderId("");}catch(e:any){setError(e.message);}};
+  const removeMcp = async (id:string) => {try{await api("/api/mcp/"+id,{method:"DELETE"});setMcpServers(old=>old.filter(p=>p.id!==id));}catch(e:any){setError(e.message);}};
+  const publish = async (id:string) => {
+    setError("");setMessage("Sending to the publishing bridge…");
+    try {const r=await api("/api/content/"+id+"/publish",{method:"POST",body:"{}"});setMessage(r.status==="sent"?"Publication confirmed by the bridge.":"Request accepted, waiting for platform confirmation.");await refresh();}
+    catch(e:any){setError(e.message);setMessage("");await refresh();}
+  };
+  const schedule = async (id:string) => {
+    setError("");setMessage("");
+    try {await api("/api/content/"+id+"/schedule",{method:"POST",body:JSON.stringify({scheduledAt:new Date(scheduleAt).toISOString()})});setMessage("Content scheduled.");await refresh();}
+    catch(e:any){setError(e.message);}
   };
 
-  const loadingMessages = [
-    'Gathering data from authoritative sources...',
-    'Analyzing and cross-referencing information...',
-    'Structuring institutional-grade insights...',
-    'Synthesizing data into key takeaways...',
-    'Drafting final analysis report...'
+  const nav = [
+    {id:"create",label:"Create content",icon:Sparkles},
+    {id:"brand",label:"Your brand",icon:Building2},
+    {id:"connect",label:"AI & tools",icon:Plug},
+    {id:"publishing",label:"Publishing",icon:Send}
   ];
+  const PageIcon = nav.find(n=>n.id===section)?.icon || Sparkles;
 
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (status === 'loading') {
-      let i = 0;
-      setLoadingText(loadingMessages[0]);
-      interval = setInterval(() => {
-        i = (i + 1) % loadingMessages.length;
-        setLoadingText(loadingMessages[i]);
-      }, 3000);
-    }
-    return () => clearInterval(interval);
-  }, [status]);
+  return <div className="min-h-screen bg-[#10110f] text-[#eeefe9]">
+    <div className="flex min-h-screen">
+      <aside className="hidden w-[248px] shrink-0 flex-col border-r border-[#30332b] bg-[#141611] px-5 py-6 md:flex">
+        <div className="mb-12 flex items-center gap-3 px-1">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#d6f17c] text-[#171a12]"><Sparkles size={21}/></div>
+          <div><div className="display-font text-lg font-extrabold tracking-tight">ARTSTUDIO</div><div className="eyebrow">Brand content engine</div></div>
+        </div>
+        <div className="eyebrow mb-3 px-2">Workspace</div>
+        <nav className="space-y-1">
+          {nav.map(item=><button key={item.id} onClick={()=>{setSection(item.id);setError("");setMessage("");}} className={"flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold transition " +(section===item.id?"bg-[#d6f17c] text-[#161a11]":"text-[#b3b8aa] hover:bg-[#22251e] hover:text-white")}><item.icon size={17}/>{item.label}{section===item.id?<ChevronRight className="ml-auto" size={15}/>:null}</button>)}
+        </nav>
+        <div className="mt-auto space-y-4">
+          <div className="rounded-2xl border border-[#34372f] bg-[#1a1d17] p-4">
+            <div className="eyebrow mb-2">Built around your brand</div>
+            <p className="text-sm leading-6 text-[#c4c9bb]">One brand profile. Many platforms. Your content, your voice.</p>
+            <button onClick={()=>setSection("brand")} className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-[#d6f17c]">Personalize it <ArrowUpRight size={14}/></button>
+          </div>
+          <a href="https://www.instagram.com/amormagics/" target="_blank" rel="noreferrer" className="flex items-center gap-2 px-2 text-sm text-[#b7bdad] hover:text-[#d6f17c]"><Instagram size={16}/> Contact @amormagics <ExternalLink size={13}/></a>
+          <div className="px-2 text-xs text-[#72786b]">ARTSTUDIO · early access</div>
+        </div>
+      </aside>
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim() || status === 'loading') return;
+      <main className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between border-b border-[#30332b] bg-[#10110f]/95 px-5 backdrop-blur-xl md:px-9">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#d6f17c] text-[#171a12] md:hidden"><Sparkles size={18}/></div>
+            <div><div className="display-font text-lg font-bold">{nav.find(n=>n.id===section)?.label}</div><div className="hidden text-xs text-[#8c9284] sm:block">A calm, simple space to grow your brand.</div></div>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="hidden rounded-full border border-[#363a30] px-3 py-1.5 text-xs text-[#aeb5a3] sm:inline-flex">{brand.businessName || "Your workspace"}</span>
+            <button onClick={()=>refresh().catch(e=>setError(e.message))} className="btn-quiet flex items-center gap-2 !px-3 !py-2 text-xs"><RefreshCw size={14}/> Refresh</button>
+          </div>
+        </header>
 
-    if (plan === 'free' && remainingCredits <= 0) {
-      setCriticalError('Starter free tier credits exhausted. Please upgrade to continue.');
-      setShowPricing(true);
-      return;
-    }
+        <div className="mx-auto max-w-[1180px] px-5 py-7 md:px-9 md:py-10">
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+            <div><div className="eyebrow mb-2">ARTSTUDIO WORKSPACE</div><h1 className="display-font text-3xl font-extrabold tracking-tight md:text-[38px]">{section==="create"?"Make something people remember.":section==="brand"?"Make it sound like you.":section==="connect"?"Bring your favourite tools.":"One place for what goes live."}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#9da294]">{section==="create"?"Tell us what your business needs today. ARTSTUDIO will shape it around your brand.":section==="brand"?"Share a few simple details once. Every new post will use your business identity.":section==="connect"?"Choose your AI model and connect useful tools. Your API keys stay on your server.":"Review drafts, schedule them, and send them through your publishing bridge."}</p></div>
+            <div className="flex items-center gap-2 rounded-full border border-[#34372f] bg-[#181a16] px-3 py-2 text-xs text-[#c1c7b6]"><span className="h-2 w-2 rounded-full bg-[#d6f17c]"/>{providers.length} AI model{providers.length===1?"":"s"} connected</div>
+          </div>
 
-    setCriticalError(null);
-    setErrorDetails(null);
-    setStatus('loading');
-    setReport('');
-    setChartData([]);
-    setChartConfig(null);
+          {error?<div className="mb-5 flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-400/10 p-3 text-sm text-red-200"><AlertCircle className="mt-0.5 shrink-0" size={16}/>{error}</div>:null}
+          {message?<div className="mb-5 flex items-start gap-2 rounded-xl border border-[#d6f17c]/20 bg-[#d6f17c]/10 p-3 text-sm text-[#e5f6b6]"><CircleCheck className="mt-0.5 shrink-0" size={16}/>{message}</div>:null}
 
-    try {
-      setKeyError(null);
-      const response = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ query, mode: analysisMode }),
-      });
+          {section==="create" && <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(340px,.85fr)]">
+            <section className="panel p-5 md:p-7">
+              <div className="mb-6 flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#d6f17c]/10 text-[#d6f17c]"><WandSparkles size={20}/></div><div><h2 className="font-bold">What are we creating today?</h2><p className="text-xs text-[#92998a]">No prompt engineering. Just tell us in your words.</p></div></div>
+              <div className="mb-5 grid grid-cols-2 gap-3">
+                <Field label="Where will it go?"><select className="field" value={platform} onChange={e=>setPlatform(e.target.value)}>{platforms.map(p=><option key={p}>{p}</option>)}</select></Field>
+                <Field label="Content type"><select className="field" value={format} onChange={e=>setFormat(e.target.value)}>{formats.map(f=><option key={f.id} value={f.id}>{f.label}</option>)}</select></Field>
+              </div>
+              <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {formats.map(f=><button key={f.id} onClick={()=>setFormat(f.id)} className={"rounded-xl border px-3 py-3 text-left transition "+(format===f.id?"border-[#d6f17c]/70 bg-[#d6f17c]/10":"border-[#34372f] bg-[#141611] hover:border-[#616858]")}><f.icon className={format===f.id?"text-[#d6f17c]":"text-[#9da494]"} size={17}/><div className="mt-2 text-sm font-semibold">{f.label}</div><div className="mt-0.5 text-[11px] text-[#818879]">{f.sub}</div></button>)}
+              </div>
+              <Field label="Describe what you need"><textarea className="field min-h-[144px] resize-y leading-6" placeholder="Example: Announce our new weekend brunch menu. Make it warm, local and inviting. Mention that families are welcome." value={brief} onChange={e=>setBrief(e.target.value)}/></Field>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#858c7d]"><span>Using {brand.businessName} · {brand.language} · {brand.tone}</span><span>{brief.length}/3000</span></div>
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#30332b] pt-5">
+                <div className="text-xs text-[#a3aa98]">{providers.length? "Model: "+(providers.find(p=>p.id===providerId)?.name || "Choose a model"):"Connect an AI model to begin."}</div>
+                <button className="btn-primary inline-flex items-center gap-2" onClick={generate} disabled={loading}>{loading?<LoaderCircle size={16} className="animate-spin"/>:<Sparkles size={16}/ >}{loading?"Creating…":"Create content"}</button>
+              </div>
+            </section>
+            <aside className="space-y-5">
+              <div className="panel p-5">
+                <div className="eyebrow mb-2">YOUR BRAND PROFILE</div><div className="display-font text-2xl font-extrabold">{brand.businessName}</div><p className="mt-2 text-sm leading-6 text-[#a6ad9a]">{brand.description}</p>
+                <div className="mt-4 flex flex-wrap gap-2"><span className="rounded-full bg-[#272b22] px-3 py-1 text-xs text-[#cbd2bf]">{brand.industry}</span><span className="rounded-full bg-[#272b22] px-3 py-1 text-xs text-[#cbd2bf]">{brand.language}</span><span className="rounded-full bg-[#272b22] px-3 py-1 text-xs text-[#cbd2bf]">{brand.tone}</span></div>
+                <button onClick={()=>setSection("brand")} className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#d6f17c]">Edit brand profile <ArrowUpRight size={14}/></button>
+              </div>
+              <div className="panel p-5">
+                <div className="flex items-center justify-between"><div className="eyebrow">RECENT CONTENT</div><button onClick={()=>setSection("publishing")} className="text-xs text-[#d6f17c]">View all</button></div>
+                <div className="mt-3 space-y-3">{latest.length?latest.map(item=><div key={item.id} className="flex items-start justify-between gap-3 border-b border-[#30332b] pb-3 last:border-0 last:pb-0"><div className="min-w-0"><div className="truncate text-sm font-semibold">{item.payload?.title || item.brief}</div><div className="mt-1 text-xs text-[#858c7d]">{item.platform} · {item.format}</div></div><Status value={item.status}/></div>):<p className="py-4 text-sm text-[#8d9485]">Your first content draft will appear here.</p>}</div>
+              </div>
+              <div className="rounded-2xl border border-[#3b402f] bg-[#1b1f16] p-5"><div className="flex items-center gap-2 text-[#d6f17c]"><MessageCircle size={17}/><span className="text-sm font-bold">Need a hand?</span></div><p className="mt-2 text-sm leading-6 text-[#c0c6b6]">Talk to the ARTSTUDIO team on Instagram.</p><a href="https://www.instagram.com/amormagics/" target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-[#d6f17c]">@amormagics <ArrowUpRight size={14}/></a></div>
+            </aside>
+          </div>}
 
-      if (!response.ok) {
-        let errMsg = 'Request failed';
-        try {
-          const errData = await response.json();
-          errMsg = errData.error || 'Request failed';
-          if (errData.isKeyIssue) {
-            setKeyError(errData);
-          }
-        } catch (je) {}
-        throw new Error(errMsg);
-      }
+          {section==="brand" && <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+            <section className="panel p-5 md:p-7">
+              <div className="mb-6"><div className="eyebrow mb-2">STEP 01 · YOUR BUSINESS</div><h2 className="text-xl font-bold">Tell us about your brand</h2><p className="mt-1 text-sm text-[#92998a]">You don't need a marketing plan. Just fill in what you know.</p></div>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Field label="Business / brand name"><input className="field" value={brand.businessName} onChange={e=>setBrand({...brand,businessName:e.target.value})}/></Field>
+                <Field label="Business type"><input className="field" placeholder="Restaurant, salon, shop, architect…" value={brand.industry} onChange={e=>setBrand({...brand,industry:e.target.value})}/></Field>
+                <div className="sm:col-span-2"><Field label="What does your business do?"><textarea className="field min-h-[90px]" value={brand.description} onChange={e=>setBrand({...brand,description:e.target.value})}/></Field></div>
+                <Field label="Who are your customers?"><input className="field" value={brand.audience} onChange={e=>setBrand({...brand,audience:e.target.value})}/></Field>
+                <Field label="Your city / service area"><input className="field" placeholder="e.g. Nashik, Maharashtra" value={brand.location} onChange={e=>setBrand({...brand,location:e.target.value})}/></Field>
+                <Field label="Brand voice"><select className="field" value={brand.tone} onChange={e=>setBrand({...brand,tone:e.target.value})}>{["Friendly and clear","Premium and refined","Playful and energetic","Expert and trustworthy","Warm and personal","Minimal and modern","Bold and direct"].map(v=><option>{v}</option>)}</select></Field>
+                <Field label="Content language"><select className="field" value={brand.language} onChange={e=>setBrand({...brand,language:e.target.value})}>{["English","Marathi","Hindi","English + Marathi","English + Hindi","Spanish","French","Arabic","Other / specify in brief"].map(v=><option>{v}</option>)}</select></Field>
+                <Field label="Main business goal"><select className="field" value={brand.goal} onChange={e=>setBrand({...brand,goal:e.target.value})}>{["Get more enquiries","Increase store visits","Sell products","Book appointments","Build brand awareness","Educate customers","Grow a community"].map(v=><option>{v}</option>)}</select></Field>
+                <Field label="Website / online shop"><input className="field" placeholder="https://" value={brand.website} onChange={e=>setBrand({...brand,website:e.target.value})}/></Field>
+                <Field label="Social/contact handle"><input className="field" value={brand.contactHandle} onChange={e=>setBrand({...brand,contactHandle:e.target.value})}/></Field>
+                <Field label="Default call to action"><input className="field" value={brand.cta} onChange={e=>setBrand({...brand,cta:e.target.value})}/></Field>
+                <div className="sm:col-span-2"><Field label="Products, services, offers or things to remember"><textarea className="field min-h-[90px]" placeholder="Add current offers, signature products, important details, things the AI should not say…" value={brand.offers} onChange={e=>setBrand({...brand,offers:e.target.value})}/></Field></div>
+              </div>
+              <div className="mt-7 flex justify-end border-t border-[#30332b] pt-5"><button className="btn-primary inline-flex items-center gap-2" onClick={saveBrand} disabled={savingBrand}>{savingBrand?<LoaderCircle className="animate-spin" size={16}/>:<Check size={16}/>}Save brand profile</button></div>
+            </section>
+            <aside className="panel h-fit p-5"><div className="eyebrow mb-3">LIVE BRAND CARD</div><div className="rounded-2xl bg-[#d6f17c] p-5 text-[#171a12]"><div className="text-xs font-bold uppercase tracking-[.15em] opacity-60">{brand.industry || "Your industry"}</div><div className="display-font mt-8 text-2xl font-extrabold">{brand.businessName || "Your brand"}</div><p className="mt-2 text-sm leading-6 opacity-80">{brand.description || "Your business, in your words."}</p><div className="mt-7 border-t border-[#171a12]/20 pt-3 text-xs font-bold">{brand.cta}</div></div><p className="mt-4 text-xs leading-5 text-[#858c7d]">This profile is reused across every content format, so your business stays recognizable.</p></aside>
+          </div>}
 
-      const data = await response.json();
-      setResolvedModel(data.modelUsed || '');
-      let resultText = data.text || '';
-      let reportContent = resultText;
-      let chartData: any[] = [];
-      let chartConfig: any = null;
+          {section==="connect" && <div className="grid gap-6 xl:grid-cols-2">
+            <section className="panel p-5 md:p-7">
+              <div className="mb-6 flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#d6f17c]/10 text-[#d6f17c]"><Plug size={19}/></div><div><h2 className="font-bold">Connect an AI model</h2><p className="text-xs text-[#92998a]">Use your own API key and choose the model you prefer.</p></div></div>
+              <div className="space-y-4">
+                <Field label="Provider type"><select className="field" value={providerForm.kind} onChange={e=>setProviderForm({...providerForm,kind:e.target.value,baseUrl:e.target.value==="google"?"https://generativelanguage.googleapis.com/v1beta":e.target.value==="anthropic"?"https://api.anthropic.com":e.target.value==="ollama"?"http://127.0.0.1:11434/v1":"https://api.openai.com/v1"})}><option value="openai-compatible">OpenAI-compatible API</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="ollama">Ollama (local)</option></select></Field>
+                <Field label="Connection name"><input className="field" placeholder="e.g. My writing model" value={providerForm.name} onChange={e=>setProviderForm({...providerForm,name:e.target.value})}/></Field>
+                <Field label="Model ID"><input className="field" placeholder="e.g. gpt-4.1-mini, claude-sonnet…" value={providerForm.model} onChange={e=>setProviderForm({...providerForm,model:e.target.value})}/></Field>
+                <Field label="API base URL"><input className="field" value={providerForm.baseUrl} onChange={e=>setProviderForm({...providerForm,baseUrl:e.target.value})}/></Field>
+                <Field label={providerForm.kind==="ollama"?"API key (optional)":"API key"}><input className="field" type="password" autoComplete="off" placeholder={providerForm.kind==="ollama"?"Usually not required":"Paste your provider key"} value={providerForm.apiKey} onChange={e=>setProviderForm({...providerForm,apiKey:e.target.value})}/></Field>
+                <button className="btn-primary flex w-full items-center justify-center gap-2" onClick={saveProvider}><Plus size={16}/>Save model connection</button>
+                <p className="text-xs leading-5 text-[#858c7d]">Keys are encrypted on the server. This setup is intended for a private deployment; never put API keys in frontend code.</p>
+              </div>
+              {providers.length>0?<div className="mt-7 border-t border-[#30332b] pt-5"><div className="eyebrow mb-3">CONNECTED MODELS</div><div className="space-y-3">{providers.map(p=><div key={p.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#363a30] bg-[#13150f] p-3"><div className="min-w-0"><div className="truncate text-sm font-bold">{p.name}</div><div className="mt-1 truncate text-xs text-[#8f9687]">{p.model} · {p.kind}</div></div><div className="flex shrink-0 gap-2"><button className="btn-quiet !px-2.5 !py-2 text-xs" onClick={()=>testProvider(p.id)}>Test</button><button title="Remove provider" className="rounded-lg p-2 text-[#959b8c] hover:bg-red-400/10 hover:text-red-300" onClick={()=>removeProvider(p.id)}><Trash2 size={15}/></button></div></div>)}</div></div>:null}
+            </section>
+            <section className="panel p-5 md:p-7">
+              <div className="mb-6 flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#d6f17c]/10 text-[#d6f17c]"><Link2 size={19}/></div><div><h2 className="font-bold">Connect MCP tools</h2><p className="text-xs text-[#92998a]">Link business systems and useful tools over MCP.</p></div></div>
+              <div className="space-y-4">
+                <Field label="Connection name"><input className="field" placeholder="e.g. Product catalogue" value={mcpForm.name} onChange={e=>setMcpForm({...mcpForm,name:e.target.value})}/></Field>
+                <Field label="MCP endpoint URL"><input className="field" placeholder="https://example.com/mcp" value={mcpForm.url} onChange={e=>setMcpForm({...mcpForm,url:e.target.value})}/></Field>
+                <Field label="Bearer token (optional)"><input className="field" type="password" autoComplete="off" placeholder="Token for protected MCP server" value={mcpForm.bearerToken} onChange={e=>setMcpForm({...mcpForm,bearerToken:e.target.value})}/></Field>
+                <button className="btn-primary flex w-full items-center justify-center gap-2" onClick={addMcp} disabled={mcpLoading}>{mcpLoading?<LoaderCircle className="animate-spin" size={16}/>:<Plus size={16}/>}Connect MCP server</button>
+                <p className="text-xs leading-5 text-[#858c7d]">ARTSTUDIO uses the official MCP TypeScript client and Streamable HTTP transport. HTTP is allowed for localhost tests; remote endpoints must use HTTPS.</p>
+              </div>
+              {mcpServers.length>0?<div className="mt-7 border-t border-[#30332b] pt-5"><div className="eyebrow mb-3">CONNECTED MCP SERVERS</div><div className="space-y-3">{mcpServers.map(s=><div key={s.id} className="rounded-xl border border-[#363a30] bg-[#13150f] p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-sm font-bold">{s.name}</div><div className="mt-1 truncate text-xs text-[#858c7d]">{s.url}</div></div><button onClick={()=>removeMcp(s.id)} className="rounded-lg p-2 text-[#959b8c] hover:bg-red-400/10 hover:text-red-300"><Trash2 size={15}/></button></div><div className="mt-3 flex flex-wrap gap-1.5">{(s.tools||[]).map((t:any)=><span key={t.name} title={t.description} className="rounded-md bg-[#292d24] px-2 py-1 text-[11px] text-[#c7ceba]">{t.name}</span>)}</div><div className="mt-2 text-[11px] text-[#747b6c]">{(s.tools||[]).length} tools discovered</div></div>)}</div></div>:null}
+            </section>
+          </div>}
 
-      // Extract JSON block from the end of the text
-      const jsonMatch = resultText.match(/```(?:json)?\n([\s\S]*?"data"[\s\S]*?)\n```/);
-      if (jsonMatch && jsonMatch[1]) {
-        try {
-          const parsed = JSON.parse(jsonMatch[1]);
-          chartData = parsed.data || [];
-          chartConfig = parsed;
-          // Remove the JSON block from the report
-          reportContent = resultText.replace(/```(?:json)?\n[\s\S]*?"data"[\s\S]*?\n```/, '').trim();
-        } catch (e) {
-          console.error("Failed to parse chart JSON:", e);
-        }
-      }
-
-      setReport(reportContent || 'No report generated.');
-      setChartData(chartData);
-      setChartConfig(chartConfig);
-      
-      // Deduct account credit if Starter Plan
-      if (plan === 'free') {
-        const nextCredits = Math.max(0, remainingCredits - 1);
-        setRemainingCredits(nextCredits);
-        localStorage.setItem('aset_credits', nextCredits.toString());
-      }
-
-      setStatus('success');
-    } catch (error: any) {
-      console.error(error);
-      setErrorDetails(error.message || 'An unexpected error occurred while generating the report.');
-      setStatus('error');
-    }
-  };
-
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-[#111] border border-white/10 p-4 rounded-xl shadow-2xl">
-          <p className="text-white/50 text-xs font-mono mb-2">{label}</p>
-          {payload.map((entry: any, index: number) => (
-            <div key={index} className="flex items-center justify-between gap-6 mb-1 last:mb-0">
-              <span className="text-sm text-white/80 capitalize">{entry.name}</span>
-              <span className="text-sm font-mono text-white">
-                {entry.value} {chartConfig?.chartUnit || ''}
-              </span>
+          {section==="publishing" && <div className="space-y-6">
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="panel p-5"><div className="eyebrow">CONTENT DRAFTS</div><div className="display-font mt-2 text-3xl font-extrabold">{items.length}</div><p className="mt-1 text-xs text-[#858c7d]">Created in this workspace</p></div>
+              <div className="panel p-5"><div className="eyebrow">SCHEDULED</div><div className="display-font mt-2 text-3xl font-extrabold">{items.filter(i=>i.status==="scheduled").length}</div><p className="mt-1 text-xs text-[#858c7d]">Waiting for publish time</p></div>
+              <div className="panel p-5"><div className="eyebrow">PUBLISHING BRIDGE</div><div className="mt-3 flex items-center gap-2 text-sm font-bold">{publishStatus.configured?<><span className="h-2 w-2 rounded-full bg-[#d6f17c]"/>Connected</>:<><span className="h-2 w-2 rounded-full bg-amber-300"/>Not configured</>}</div><p className="mt-2 text-xs leading-5 text-[#858c7d]">Connect an approved publishing adapter with SOCIAL_PUBLISH_WEBHOOK_URL.</p></div>
             </div>
-          ))}
+            <div className="panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#30332b] p-5"><div><h2 className="font-bold">Your content queue</h2><p className="mt-1 text-xs text-[#8d9485]">Publish-now and scheduled content, with confirmed status.</p></div><button className="btn-quiet flex items-center gap-2 text-xs" onClick={()=>refresh().catch(e=>setError(e.message))}><RefreshCw size={13}/>Refresh queue</button></div>
+              <div className="divide-y divide-[#30332b]">{items.length?items.map(item=><div key={item.id} className="p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{item.payload?.title || item.brief}</h3><Status value={item.status}/></div><div className="mt-1 text-xs text-[#858c7d]">{item.platform} · {item.format} · {new Date(item.created_at).toLocaleString()}</div><p className="mt-3 max-w-3xl whitespace-pre-wrap text-sm leading-6 text-[#c2c8b9]">{item.payload?.caption || item.payload?.script || item.brief}</p>{item.scheduled_at?<div className="mt-2 text-xs text-[#d6f17c]">Scheduled: {new Date(item.scheduled_at).toLocaleString()}</div>:null}{item.last_error?<div className="mt-2 text-xs text-amber-200">{item.last_error}</div>:null}{item.platform_url?<a className="mt-2 inline-flex items-center gap-1 text-xs text-[#d6f17c]" href={item.platform_url} target="_blank" rel="noreferrer">Open published post <ExternalLink size={12}/></a>:null}</div></div>
+                <div className="mt-4 flex flex-wrap items-center gap-2"><button className="btn-quiet flex items-center gap-2 text-xs" onClick={()=>copyText(item.payload?.caption || item.payload?.script || "")}><Copy size={13}/>Copy text</button>{item.status!=="sent"?<button className="btn-primary flex items-center gap-2 !px-3 !py-2 text-xs" onClick={()=>publish(item.id)}><Send size={13}/>Publish now</button>:null}</div>
+                {item.status==="draft"||item.status==="waiting_for_connection"||item.status==="awaiting_confirmation"?<div className="mt-3 flex flex-wrap items-center gap-2"><input className="field max-w-[250px] !py-2 text-xs" type="datetime-local" value={scheduleAt} onChange={e=>setScheduleAt(e.target.value)}/><button className="btn-quiet flex items-center gap-2 !px-3 !py-2 text-xs" onClick={()=>schedule(item.id)}><CalendarClock size={13}/>Schedule</button></div>:null}
+              </div>):<div className="p-12 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#d6f17c]/10 text-[#d6f17c]"><Send size={20}/></div><h3 className="mt-4 font-bold">Nothing in your queue yet</h3><p className="mt-1 text-sm text-[#8d9485]">Create your first post and it will show up here.</p><button className="btn-primary mt-4" onClick={()=>setSection("create")}>Create content</button></div>}</div>
+            </div>
+            <div className="panel p-5"><div className="flex items-start gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#d6f17c]/10 text-[#d6f17c]"><Globe2 size={18}/></div><div><h3 className="font-bold">How auto-publishing works</h3><p className="mt-2 max-w-3xl text-sm leading-6 text-[#9da494]">Each social network has its own API, account permissions and media requirements. ARTSTUDIO sends your scheduled content to your publishing bridge. The bridge must confirm the platform post ID or public URL before this screen marks the post as sent. This avoids false success messages.</p></div></div></div>
+          </div>}
+
+          {result && section==="create"?<div className="panel mt-6 p-5 md:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="eyebrow mb-2">YOUR CONTENT IS READY</div><h2 className="display-font text-2xl font-extrabold">{result.payload?.title || "New content draft"}</h2><p className="mt-1 text-xs text-[#858c7d]">{result.platform} · {result.format} · {result.model || ""}</p></div><Status value="draft"/></div>
+            {result.payload?.hook?<div className="mt-5 rounded-xl border border-[#d6f17c]/25 bg-[#d6f17c]/5 p-4"><div className="eyebrow mb-2 text-[#d6f17c]">THE HOOK</div><p className="text-lg font-bold">{result.payload.hook}</p></div>:null}
+            {result.payload?.caption?<div className="mt-5"><div className="eyebrow mb-2">CAPTION</div><p className="whitespace-pre-wrap text-sm leading-7 text-[#d9ddd2]">{result.payload.caption}</p></div>:null}
+            {result.payload?.script?<div className="mt-5"><div className="eyebrow mb-2">SCRIPT</div><p className="whitespace-pre-wrap text-sm leading-7 text-[#d9ddd2]">{result.payload.script}</p></div>:null}
+            {result.payload?.slides?.length?<div className="mt-5"><div className="eyebrow mb-3">CAROUSEL SLIDES</div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{result.payload.slides.map((slide,i)=><div key={i} className="rounded-xl border border-[#363a30] bg-[#13150f] p-4"><div className="eyebrow">SLIDE {i+1}</div><div className="mt-3 font-bold">{slide.heading}</div><p className="mt-2 text-sm leading-6 text-[#9fa696]">{slide.body}</p></div>)}</div></div>:null}
+            {result.payload?.visualDirection?<div className="mt-5"><div className="eyebrow mb-2">VISUAL DIRECTION</div><p className="text-sm leading-6 text-[#bfc6b5]">{result.payload.visualDirection}</p></div>:null}
+            {result.payload?.hashtags?.length?<div className="mt-5 flex flex-wrap gap-2">{result.payload.hashtags.map(tag=><span key={tag} className="rounded-full bg-[#272b22] px-3 py-1 text-xs text-[#d6f17c]">{tag.startsWith("#")?tag:"#"+tag}</span>)}</div>:null}
+            {result.payload?.cta?<div className="mt-4 text-sm font-bold text-[#d6f17c]">{result.payload.cta}</div>:null}
+            <div className="mt-6 flex flex-wrap gap-2 border-t border-[#30332b] pt-5"><button className="btn-quiet flex items-center gap-2" onClick={()=>copyText([result.payload?.caption,result.payload?.script,(result.payload?.hashtags||[]).join(" ")].filter(Boolean).join("\\n\\n"))}><Copy size={14}/>Copy content</button><button className="btn-primary flex items-center gap-2" onClick={()=>publish(result.id)}><Send size={14}/>Publish now</button><button className="btn-quiet flex items-center gap-2" onClick={()=>setSection("publishing")}>Open queue <ArrowUpRight size={14}/></button></div>
+          </div>:null}
+          <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-[#30332b] pt-5 text-xs text-[#777e70]"><span>ARTSTUDIO · Make your brand easier to show up.</span><a href="https://www.instagram.com/amormagics/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 hover:text-[#d6f17c]"><Instagram size={14}/> @amormagics <ArrowUpRight size={12}/></a></footer>
         </div>
-      );
-    }
-    return null;
-  };
-
-  return (
-    <div className="min-h-screen bg-[#05070a] text-white font-sans selection:bg-white/30 selection:text-white overflow-x-hidden relative">
-      {/* 3-Zone Top Bar */}
-      <header className="w-full border-b border-white/10 bg-[#05070a]/90 backdrop-blur-md sticky top-0 z-50 print:hidden select-none">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveView('automation')}
-            className="text-lg font-mono font-bold tracking-widest text-white whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            ASET
-          </button>
-
-          {/* Zone 2: Clean single-line navigation links */}
-          <nav className="flex items-center gap-6 text-sm font-medium">
-            <button
-              type="button"
-              onClick={() => setActiveView('automation')}
-              className={cn(
-                'whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer',
-                activeView === 'automation'
-                  ? 'text-white border-emerald-400'
-                  : 'text-slate-400 border-transparent hover:text-white'
-              )}
-            >
-              Daily Video Studio
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('research')}
-              className={cn(
-                'whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer',
-                activeView === 'research'
-                  ? 'text-white border-emerald-400'
-                  : 'text-slate-400 border-transparent hover:text-white'
-              )}
-            >
-              Research Terminal
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPricing(true)}
-              className="hidden sm:inline-block whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              {plan === 'free' ? `Starter (${remainingCredits} left)` : `${plan} Plan`}
-            </button>
-          </nav>
-
-          {/* Zone 3: 1 primary action */}
-          <div className="shrink-0">
-            {activeView === 'automation' ? (
-              <button
-                type="button"
-                disabled={isAutomationRunning}
-                onClick={() => setAutomationTriggerCount((c) => c + 1)}
-                className="px-4 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {isAutomationRunning ? 'Running Pipeline...' : 'Run Daily Video'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setStatus('idle');
-                  setQuery('');
-                  setReport('');
-                  setChartData([]);
-                  setChartConfig(null);
-                  setCriticalError(null);
-                }}
-                className="px-4 py-2 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                New Analysis
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {activeView === 'automation' ? (
-        <AutomationStudio
-          externalTriggerCount={automationTriggerCount}
-          onTriggerStateChange={setIsAutomationRunning}
-        />
-      ) : (
-      <div className="max-w-5xl mx-auto px-6 py-12 md:py-24 relative z-10 min-h-[calc(100vh-80px)]">
-        
-        {/* Search Input */}
-        <motion.div 
-          layout 
-          className={cn(
-            "w-full transition-all duration-1000 ease-[cubic-bezier(0.16,1,0.3,1)] print:hidden relative",
-            status === 'idle' ? "mt-[25vh]" : "mt-4"
-          )}
-        >
-          {criticalError && (
-            <motion.div 
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-8 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-between gap-4 max-w-2xl"
-            >
-              <div className="flex items-center gap-3">
-                <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
-                <p className="text-xs font-mono text-amber-300 leading-relaxed">{criticalError}</p>
-              </div>
-              <button
-                onClick={() => setShowPricing(true)}
-                className="px-3 py-1.5 bg-amber-500 text-black hover:bg-amber-400 rounded-lg text-[10px] font-mono font-bold uppercase shrink-0 transition-colors cursor-pointer"
-              >
-                Upgrade Plan
-              </button>
-            </motion.div>
-          )}
-
-          <form onSubmit={handleSubmit} className="relative group">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Analyze a topic, company, asset, or global trend..."
-              className="w-full bg-transparent border-b border-white/20 pb-4 text-3xl md:text-5xl font-light text-white focus:text-white placeholder:text-white/20 focus:outline-none focus:border-white/80 transition-colors pr-16 rounded-none relative z-10"
-              disabled={status === 'loading'}
-            />
-            {/* Subtle active border effect */}
-            <div className="absolute bottom-0 left-0 h-[1px] w-0 bg-white group-focus-within:w-full transition-all duration-700 ease-out z-20"></div>
-
-            <button 
-              type="submit" 
-              disabled={!query.trim() || status === 'loading'}
-              className="absolute right-0 bottom-4 text-white/30 hover:text-white transition-colors disabled:opacity-30 disabled:hover:text-white/30 z-30"
-            >
-              {status === 'loading' ? <Loader2 className="w-8 h-8 md:w-10 md:h-10 animate-spin" /> : <ArrowRight className="w-8 h-8 md:w-10 md:h-10" strokeWidth={1} />}
-            </button>
-          </form>
-
-          {/* Mode Selector */}
-          <div className="flex flex-wrap items-center gap-3 mt-6 pl-1 select-none">
-            <button
-              type="button"
-              onClick={() => setAnalysisMode('thinking')}
-              className={cn(
-                "px-4 py-2 text-[10px] font-mono uppercase tracking-widest transition-all duration-300 border cursor-pointer",
-                analysisMode === 'thinking' 
-                  ? "bg-white text-black border-white font-medium" 
-                  : "bg-transparent text-white/40 border-white/10 hover:text-white/70 hover:border-white/20"
-              )}
-              disabled={status === 'loading'}
-            >
-              Forensic Account Auditing (Thinking)
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnalysisMode('grounding')}
-              className={cn(
-                "px-4 py-2 text-[10px] font-mono uppercase tracking-widest transition-all duration-300 border cursor-pointer",
-                analysisMode === 'grounding' 
-                  ? "bg-white text-black border-white font-medium" 
-                  : "bg-transparent text-white/40 border-white/10 hover:text-white/70 hover:border-white/20"
-              )}
-              disabled={status === 'loading'}
-            >
-              Real-time Grounding (Search Index)
-            </button>
-          </div>
-
-          {status === 'idle' && (
-            <motion.p
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.3 }}
-              transition={{ delay: 0.1, duration: 1 }}
-              className="mt-6 text-xs font-mono text-white/60 uppercase tracking-widest pl-1"
-            >
-              Institutional Intelligence Engine · ASET v1.2
-            </motion.p>
-          )}
-
-          <AnimatePresence mode="wait">
-            {status === 'loading' && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="mt-8 text-white/50 font-mono text-sm flex items-center gap-4"
-              >
-                <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                {loadingText}
-              </motion.div>
-            )}
-            
-            {status === 'error' && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-8 text-red-400 font-mono text-sm flex flex-col gap-3 max-w-2xl bg-red-950/10 border border-red-500/20 p-5 rounded-xl select-none"
-              >
-                <div className="flex items-center gap-3 text-red-300">
-                  <ShieldAlert className="w-5 h-5 shrink-0 text-red-400 animate-pulse" />
-                  <span className="font-bold uppercase tracking-wider text-xs">Analytical Auditing Error</span>
-                </div>
-                {keyError ? (
-                  <div className="space-y-3">
-                    <p className="text-xs text-amber-200/95 font-sans leading-relaxed">
-                      <strong>API Key Issue ({keyError.issueType.toUpperCase()}):</strong> {keyError.details}
-                    </p>
-                    <div className="p-3 bg-white/5 border border-white/10 rounded-lg text-[11px] text-white/70 leading-relaxed font-sans mt-2">
-                      <p className="font-semibold text-white mb-1">How to restore setup:</p>
-                      <ul className="list-decimal pl-4 space-y-1 text-white/60">
-                        <li>Locate the <strong className="text-white">Settings &gt; Secrets</strong> panel in Google AI Studio (upper-right).</li>
-                        <li>Update <strong>GEMINI_API_KEY</strong> with a working API key.</li>
-                        <li>You can obtain a fresh key instantly at the <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline hover:text-emerald-300">Google AI Studio API Keys dashboard</a>.</li>
-                      </ul>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-red-200/80 leading-relaxed font-sans select-text whitespace-pre-wrap max-h-40 overflow-y-auto pr-2">
-                    {errorDetails || 'An unexpected error occurred while generating the report. Please verify connection and try again.'}
-                  </p>
-                )}
-                <div className="text-[10px] text-white/30 pt-2 border-t border-white/5 leading-relaxed font-sans">
-                  <strong>Troubleshooting:</strong> If the error indicates a <strong>leaked key</strong> or <strong>quota exhausted (429)</strong>, please update your <strong>GEMINI_API_KEY</strong> under the <strong>Settings &gt; Secrets</strong> panel in the upper-right corner of AI Studio, or retry in a few seconds.
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </motion.div>
-
-        {/* Report Content */}
-        <AnimatePresence>
-          {status === 'success' && (
-            <motion.div
-              initial={{ opacity: 0, y: 40 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3, duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-              className="mt-24 pb-32"
-            >
-              <div className="flex flex-col md:flex-row md:justify-between md:items-end mb-16 border-b border-white/10 pb-8 gap-6 print:hidden">
-                <div>
-                  <h2 className="text-xs font-mono text-white/40 uppercase tracking-widest mb-3 flex flex-wrap items-center gap-2">
-                    <span>Analysis Report</span>
-                    {resolvedModel && (
-                      <>
-                        <span className="text-white/20">•</span>
-                        <span className="text-emerald-400 font-semibold lowercase">processed via {resolvedModel}</span>
-                      </>
-                    )}
-                  </h2>
-                  <p className="text-2xl font-light text-white/90">{query}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    onClick={() => {
-                      setStatus('idle');
-                      setQuery('');
-                      setReport('');
-                      setChartData([]);
-                      setChartConfig(null);
-                      setActiveSlide(0);
-                    }}
-                    className="flex items-center gap-3 px-6 py-3 rounded-full border border-white/15 text-white/60 hover:text-white hover:border-white/40 transition-all duration-300 text-sm font-medium shrink-0"
-                  >
-                    New Analysis
-                  </button>
-                  {chartData && chartData.length > 0 && chartConfig && (
-                    <button
-                      onClick={downloadCarousel}
-                      disabled={isExporting}
-                      className="flex items-center gap-3 px-6 py-3 rounded-full border border-white/20 hover:bg-white hover:text-black transition-all duration-300 text-sm font-medium shrink-0 disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-white"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                      {isExporting ? 'Exporting ZIP...' : 'Export Carousel (ZIP)'}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => generatePDF(targetRef, { filename: `${query.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_analysis.pdf` })}
-                    className="flex items-center gap-3 px-6 py-3 rounded-full border border-white/20 hover:bg-white hover:text-black transition-all duration-300 text-sm font-medium shrink-0"
-                  >
-                    <FileText className="w-4 h-4" />
-                    Download PDF
-                  </button>
-                </div>
-              </div>
-
-              <div className="bg-[#020202] border border-white/5 p-8 -mx-8 rounded-2xl print:p-0 print:mx-0">
-                <div className="hidden print:block mb-8">
-                  <h1 className="text-3xl font-light text-white mb-2">ASET</h1>
-                  <p className="text-white/60 font-mono text-sm">Analysis Report: {query}</p>
-                </div>
-
-                {chartData && chartData.length > 0 && chartConfig && (
-                  <div className="mb-20 print:hidden mx-auto w-full max-w-xl relative group">
-                    <div 
-                      ref={carouselRef} 
-                      className="flex overflow-x-auto snap-x snap-mandatory gap-6 w-full [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] selection:bg-transparent"
-                    >
-                      
-                      {/* Slide 1: Title & Highlights */}
-                      <div className="carousel-slide w-full shrink-0 snap-center bg-[#030303] border border-white/10 p-8 sm:p-12 aspect-[4/5] flex flex-col relative overflow-hidden shadow-2xl">
-                        <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff05_1px,transparent_1px),linear-gradient(to_bottom,#ffffff05_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none z-0" />
-                        <div className="absolute top-[-10%] right-[-10%] w-[60%] h-[60%] bg-white/[0.04] rounded-full blur-[100px] pointer-events-none z-0" />
-                        
-                        <div className="flex items-center justify-between mb-auto pb-6 border-b border-white/10 relative z-10">
-                          <div className="flex items-center space-x-3">
-                            <h1 className="text-lg font-mono tracking-widest text-white uppercase font-bold">REPORT</h1>
-                            <div className="w-px h-4 bg-white/20"></div>
-                            <p className="text-[10px] sm:text-xs font-mono text-white/50 uppercase tracking-widest max-w-[140px] md:max-w-[200px] truncate">{query}</p>
-                          </div>
-                          <p className="text-[10px] sm:text-xs font-mono text-white/40">{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}</p>
-                        </div>
-                        
-                        <div className="my-auto relative z-10 w-full">
-                          <h3 className="text-4xl sm:text-5xl font-light text-white tracking-tight mb-8 leading-[1.1]">{chartConfig.chartTitle || 'Market Analysis'}</h3>
-                          <div className="w-12 h-1 bg-white/20 mb-12"></div>
-                          
-                          {chartConfig.highlights && chartConfig.highlights.length > 0 && (
-                            <div className="grid grid-cols-2 gap-y-10 gap-x-6 w-full">
-                              {chartConfig.highlights.map((h: any, i: number) => (
-                                <div key={i} className="flex flex-col border-l-2 border-white/10 pl-4 py-1">
-                                  <span className="text-[10px] font-mono text-white/40 uppercase tracking-widest mb-2">{h.label}</span>
-                                  <span className="text-3xl font-light text-white tracking-tight">{h.value}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        
-                        <div className="mt-auto pt-6 flex justify-end relative z-10">
-                          <span className="text-[9px] font-mono text-white/30 tracking-widest uppercase">SWIPE &rarr;</span>
-                        </div>
-                      </div>
-
-                      {/* Slide 2: Chart */}
-                      <div className="carousel-slide w-full shrink-0 snap-center bg-[#030303] border border-white/10 p-8 sm:p-12 aspect-[4/5] flex flex-col relative overflow-hidden shadow-2xl">
-                        <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff05_1px,transparent_1px),linear-gradient(to_bottom,#ffffff05_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none z-0" />
-                        <div className="absolute bottom-[-20%] left-[-20%] w-[70%] h-[70%] bg-white/[0.03] rounded-full blur-[120px] pointer-events-none z-0" />
-                        
-                        <div className="flex items-center justify-between mb-8 relative z-10">
-                          <span className="inline-block text-[10px] sm:text-[11px] font-mono text-white/60 uppercase tracking-widest bg-white/[0.03] px-3 py-1.5 rounded border border-white/10">{chartConfig.chartUnit || 'METRIC'}</span>
-                          <span className="text-[10px] font-mono text-white/30 tracking-widest uppercase">{query}</span>
-                        </div>
-                        
-                        <div className="flex-1 w-full min-h-0 relative z-10 mb-6">
-                          <ResponsiveContainer width="100%" height="100%">
-                            {chartConfig.chartType === 'bar' ? (
-                              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
-                                <XAxis dataKey={chartConfig.xAxisKey || 'year'} stroke="#333" tick={{ fill: '#666', fontSize: 11, fontFamily: 'monospace' }} tickLine={false} axisLine={false} dy={10} />
-                                <YAxis stroke="#333" tick={{ fill: '#555', fontSize: 10, fontFamily: 'monospace' }} tickLine={false} axisLine={false} tickFormatter={(value) => value.toLocaleString()} />
-                                <Tooltip content={<CustomTooltip />} cursor={{ fill: '#1a1a1a' }} />
-                                {chartConfig.series?.map((s: any, i: number) => (
-                                  <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color || (i === 0 ? '#ffffff' : '#444444')} radius={[2, 2, 0, 0]} maxBarSize={48} />
-                                ))}
-                              </BarChart>
-                            ) : (
-                              <LineChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
-                                <XAxis dataKey={chartConfig.xAxisKey || 'year'} stroke="#333" tick={{ fill: '#666', fontSize: 11, fontFamily: 'monospace' }} tickLine={false} axisLine={false} dy={10} />
-                                <YAxis stroke="#333" tick={{ fill: '#555', fontSize: 10, fontFamily: 'monospace' }} tickLine={false} axisLine={false} tickFormatter={(value) => value.toLocaleString()} />
-                                <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#333', strokeWidth: 1, strokeDasharray: '4 4' }} />
-                                {chartConfig.series?.map((s: any, i: number) => (
-                                  <Line key={s.key} type="monotone" dataKey={s.key} name={s.name} stroke={s.color || (i === 0 ? '#ffffff' : '#444444')} strokeWidth={3} dot={{ fill: '#030303', stroke: s.color || (i === 0 ? '#ffffff' : '#444444'), strokeWidth: 2, r: 4 }} activeDot={{ r: 6, fill: '#fff', stroke: '#000', strokeWidth: 2 }} />
-                                ))}
-                              </LineChart>
-                            )}
-                          </ResponsiveContainer>
-                        </div>
-                        
-                        <div className="mt-auto pt-6 flex justify-between items-center border-t border-white/10 relative z-10 w-full">
-                          <span className="text-[9px] font-mono text-white/30 tracking-widest uppercase truncate max-w-[200px]">DATA OVERVIEW</span>
-                          <span className="text-[9px] font-mono text-white/30 tracking-widest uppercase">SWIPE &rarr;</span>
-                        </div>
-                      </div>
-
-                      {/* Slide 3: Insight */}
-                      {chartConfig.keyInsight && (
-                       <div className="carousel-slide w-full shrink-0 snap-center bg-[#030303] border border-white/10 p-8 sm:p-12 aspect-[4/5] flex flex-col relative overflow-hidden shadow-2xl">
-                          <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff05_1px,transparent_1px),linear-gradient(to_bottom,#ffffff05_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none z-0" />
-                          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[80%] h-[80%] bg-white/[0.02] rounded-full blur-[100px] pointer-events-none z-0" />
-                          
-                          <div className="flex items-center justify-between mb-auto pb-6 border-b border-white/10 relative z-10">
-                            <span className="text-white font-mono text-[10px] uppercase tracking-widest bg-white/10 px-3 py-1.5 rounded-sm">KEY INSIGHT</span>
-                            <span className="text-[10px] sm:text-xs font-mono text-white/40">{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}</span>
-                          </div>
-                          
-                          <div className="my-auto relative z-10 w-full">
-                            <div className="text-4xl text-white/20 mb-6 font-serif">"</div>
-                            <p className="text-xl sm:text-2xl md:text-3xl font-light text-white/90 leading-relaxed tracking-wide">
-                              {chartConfig.keyInsight}
-                            </p>
-                            <div className="text-4xl text-white/20 mt-6 font-serif text-right">"</div>
-                          </div>
-                          
-                          <div className="mt-auto pt-6 flex justify-between items-center border-t border-white/10 relative z-10 w-full">
-                            <span className="text-[9px] font-mono text-white/30 tracking-widest uppercase truncate max-w-[200px]">{query}</span>
-                            <span className="text-[9px] font-mono text-white/30 tracking-widest uppercase">END / SHARE</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Pagination indicators & controls */}
-                    <div className="flex items-center justify-between mt-6 px-1">
-                      <div className="flex items-center space-x-1.5">
-                        {Array.from({ length: totalSlides }).map((_, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => scrollToSlide(idx)}
-                            className={cn(
-                              "h-1 transition-all duration-300 rounded-full",
-                              activeSlide === idx ? "bg-white w-6" : "bg-white/20 w-1.5 hover:bg-white/40"
-                            )}
-                            aria-label={`Go to slide ${idx + 1}`}
-                          />
-                        ))}
-                      </div>
-                      <div className="flex items-center space-x-4">
-                        <button
-                          disabled={activeSlide === 0}
-                          onClick={() => scrollToSlide(activeSlide - 1)}
-                          className="text-xs font-mono tracking-widest text-white/40 hover:text-white disabled:opacity-20 disabled:hover:text-white/40 transition-colors uppercase"
-                        >
-                          Prev
-                        </button>
-                        <span className="text-[10px] font-mono text-white/20">/</span>
-                        <button
-                          disabled={activeSlide === totalSlides - 1}
-                          onClick={() => scrollToSlide(activeSlide + 1)}
-                          className="text-xs font-mono tracking-widest text-white/40 hover:text-white disabled:opacity-20 disabled:hover:text-white/40 transition-colors uppercase"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
-
-                  </div>
-                )}
-
-                <div className="prose prose-invert prose-lg max-w-none 
-                  prose-headings:font-light prose-headings:tracking-tight
-                  prose-h1:text-4xl prose-h1:mb-8 prose-h1:font-medium
-                  prose-h2:text-2xl prose-h2:mt-16 prose-h2:mb-6 prose-h2:border-b prose-h2:border-white/10 prose-h2:pb-4 prose-h2:font-medium
-                  prose-h3:text-xl prose-h3:mt-8 prose-h3:mb-4
-                  prose-p:text-white/70 prose-p:leading-relaxed
-                  prose-li:text-white/70 prose-li:marker:text-white/30
-                  prose-strong:text-white prose-strong:font-semibold
-                  prose-a:text-white hover:prose-a:text-white/80 prose-a:underline-offset-4 prose-a:decoration-white/30
-                  prose-hr:border-white/10 prose-hr:my-12
-                  prose-table:w-full prose-table:text-sm prose-th:bg-white/[0.02] prose-th:px-4 prose-th:py-3 prose-th:font-medium prose-th:text-left prose-td:px-4 prose-td:py-3 prose-td:border-b prose-td:border-white/5
-                  prose-blockquote:border-l-white/20 prose-blockquote:bg-white/5 border-white/10 prose-blockquote:py-1 prose-blockquote:px-6 prose-blockquote:rounded-r-lg prose-blockquote:text-white/80 prose-blockquote:font-light">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {report}
-                  </ReactMarkdown>
-                </div>
-              </div>
-
-              {/* Hidden div for PDF Generation (avoids html2canvas oklch errors by using standard CSS) */}
-              <div style={{ position: 'absolute', top: '-9999px', left: '-9999px' }}>
-                <div ref={targetRef} className="pdf-export">
-                  <div style={{ marginBottom: '32px' }}>
-                    <h1 style={{ fontSize: '36px', fontWeight: 300, color: '#ffffff', marginBottom: '8px', border: 'none' }}>ASET</h1>
-                    <p style={{ color: '#999999', fontSize: '14px', fontFamily: 'monospace' }}>Analysis Report: {query}</p>
-                  </div>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {report}
-                  </ReactMarkdown>
-                </div>
-              </div>
-
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-      </div>
-      )}
-
-      {/* Footer */}
-      <footer className="w-full text-center py-8 text-xs font-mono text-white/20 print:hidden relative z-10 flex flex-col items-center justify-center gap-2 select-none">
-        <div>
-          ASET Intelligence &copy; {new Date().getFullYear()}. For demonstration purposes only. Not financial advice.
-        </div>
-        <div className="flex gap-4 items-center">
-          <button 
-            onClick={() => {
-              setPlan('free');
-              setRemainingCredits(3);
-              localStorage.setItem('aset_plan', 'free');
-              localStorage.setItem('aset_credits', '3');
-              setCriticalError(null);
-            }} 
-            className="hover:text-white transition-colors cursor-pointer underline decoration-white/10"
-          >
-            Reset Session (Demo Mode)
-          </button>
-          <span>·</span>
-          <button 
-            onClick={() => setShowPricing(true)} 
-            className="hover:text-white transition-colors cursor-pointer underline decoration-white/10"
-          >
-            Upgrade Membership
-          </button>
-        </div>
-      </footer>
-
-      {/* Pricing & checkout / GitHub instructions modal */}
-      <AnimatePresence>
-        {showPricing && (
-          <PricingModal
-            isOpen={showPricing}
-            onClose={() => setShowPricing(false)}
-            onSuccess={() => {
-              setPlan('pro');
-              localStorage.setItem('aset_plan', 'pro');
-              setCriticalError(null);
-            }}
-          />
-        )}
-      </AnimatePresence>
+      </main>
     </div>
-  );
+  </div>;
 }

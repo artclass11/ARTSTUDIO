@@ -1,49 +1,108 @@
-# ASET Intelligence — Daily Stock Market Video Studio & Research Terminal
+# ARTSTUDIO
 
-ASET is an automated financial intelligence platform and **Daily Top 2 Stock Market Stories Video & YouTube Auto-Publisher**. It pairs a live equity research terminal with a **$0/month autonomous video pipeline** powered by open-source tools.
+**A simple, personalized content engine for every business.**
 
-## Key Capabilities
+ARTSTUDIO helps a business describe its brand once, connect the AI model and tools it already uses, create on-brand content, and move that content into a publishing workflow.
 
-### 1. Autonomous Daily Video Studio ($0 Open-Source Stack)
-- **Live Market Quotes & News (`Free Engine`)**: Automatically ranks the top 2 daily US equity movers using public Yahoo Finance chart data and Google News RSS headlines (zero API key required), with optional Gemini Search Grounding mode.
-- **Natural Human Neural Voiceover (`msedge-tts`)**: Synthesizes broadcast-paced human neural narration (`Andrew`, `Ava`, `Brian`, `Emma`, `Ryan`) processed through FFmpeg studio compression and loudness normalization.
-- **Motion-Graphics Video Rendering (`HyperFrames` + `GSAP` + `FFmpeg`)**: Renders deterministic 1080p `9:16` Shorts or `16:9` widescreen MP4 videos with animated count-up metrics, self-drawing SVG price charts, live breaking ticker tape, staggered driver cards, synchronized burned-in captions, and subtle ambient underscore.
-- **Hands-Free YouTube Publishing**: One-time OAuth 2.0 setup stores an offline refresh token for unattended daily uploads via YouTube Data API v3 (`10,000` free quota units/day).
-- **24/7 Cloud Automation**: Includes `.github/workflows/daily-stock-youtube.yml` and `scripts/run-daily-cli.ts` for free weekday execution on GitHub Actions, plus an in-app `node-cron` scheduler.
+Contact: [@amormagics](https://www.instagram.com/amormagics/)
 
-### 2. Equity Research Terminal
-- Real-time stock analysis reports with source citations, key financial metrics, and one-click PDF export.
+## Product principles
 
-## Getting Started
+- **Easy for non-technical owners:** explain the business in normal language; ARTSTUDIO turns that into a reusable brand profile.
+- **Personalized by default:** content uses the business, audience, location, offer, tone, language and call-to-action.
+- **Model-choice freedom:** connect OpenAI-compatible APIs, Anthropic, Google Gemini or a local Ollama endpoint. Add another adapter without rebuilding the product.
+- **MCP-ready:** connect remote Model Context Protocol servers over Streamable HTTP and discover/call their tools.
+- **Create once, adapt per channel:** posts, Reels/Shorts scripts, carousels, Stories and promotional copy.
+- **Publishing is verified:** a post is only marked sent when the configured publishing bridge returns \`status: "sent"\` with confirmation data.
 
-### Prerequisites
-- Node.js 22+
-- FFmpeg (`sudo apt-get install ffmpeg`)
+## Current starter features
 
-### Local Setup
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
-2. Ensure HyperFrames headless Chromium is ready (for animated motion-graphics rendering):
-   ```bash
-   npx hyperframes browser ensure
-   ```
-3. Configure environment variables (optional unless using YouTube auto-upload or Gemini mode):
-   ```bash
-   cp .env.example .env
-   ```
-4. Start the development server on port `3000`:
-   ```bash
-   npm run dev
-   ```
+- Brand profile editor with industry, audience, language, tone, goal and CTA.
+- AI provider connection screen; API secrets are encrypted at rest with AES-256-GCM.
+- Remote MCP server connection, tool discovery and explicit tool invocation.
+- AI content generation with a structured content payload.
+- Draft history, schedule queue and publish-now workflow.
+- Generic publishing bridge webhook so a business can connect a platform adapter without the app hard-coding every social network.
 
-### Headless CLI / GitHub Actions Run
-```bash
-npx tsx scripts/run-daily-cli.ts
-```
+## Run locally
 
-For automated weekday YouTube uploads in GitHub Actions, add `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, and `YOUTUBE_REFRESH_TOKEN` (and optionally `GEMINI_API_KEY`) under **Repository Settings > Secrets and variables > Actions**.
+Requirements: Node.js 22+, npm, and a supported AI API key or local Ollama model.
+
+\`\`\`bash
+npm install
+cp .env.example .env
+\`\`\`
+
+Generate a 32-byte encryption key and put the result in \`APP_ENCRYPTION_KEY\`:
+
+\`\`\`bash
+openssl rand -hex 32
+\`\`\`
+
+Then run:
+
+\`\`\`bash
+npm run dev
+\`\`\`
+
+Open http://localhost:3000.
+
+## Connect an AI model
+
+In **AI & tools**, choose the provider type, enter the model name, API endpoint when required, and your API key. The application stores the API key encrypted; it never sends it to the browser again.
+
+Provider types:
+- **OpenAI-compatible:** OpenAI, OpenRouter, DeepSeek, Groq, Together, vLLM and compatible gateways.
+- **Anthropic:** Anthropic Messages API.
+- **Google Gemini:** Gemini generateContent API.
+- **Ollama:** local Ollama OpenAI-compatible endpoint (default \`http://127.0.0.1:11434/v1\`).
+
+The provider adapter layer is intentionally isolated in \`server.ts\` so more model vendors can be added independently.
+
+## Connect an MCP server
+
+In **AI & tools**, add a remote MCP endpoint using Streamable HTTP, for example \`https://your-mcp-host.example.com/mcp\`. ARTSTUDIO uses the official TypeScript MCP client to negotiate the connection, list tools and invoke an explicitly selected tool. Protected MCP endpoints can use a bearer token.
+
+MCP is an integration surface, not an instruction source: tool output is treated as untrusted data. Only invoke tools the workspace owner has chosen.
+
+## Publishing bridge
+
+Social platforms require different account permissions, OAuth flows, media formats and app reviews. Rather than pretending one token can publish everywhere, ARTSTUDIO uses a small adapter contract.
+
+Set:
+
+- \`SOCIAL_PUBLISH_WEBHOOK_URL\` — HTTPS endpoint for your publishing bridge (for example, your own n8n workflow or hosted connector).
+- \`SOCIAL_PUBLISH_WEBHOOK_TOKEN\` — optional bearer token sent to that endpoint.
+
+ARTSTUDIO sends the selected platform, format, brand profile and content payload. The bridge should respond with JSON similar to:
+
+\`\`\`json
+{
+  "status": "sent",
+  "platformPostId": "platform-generated-id",
+  "platformUrl": "https://social.example/post/123"
+}
+\`\`\`
+
+A 2xx response alone is **not** treated as proof of publication. If the bridge returns \`queued\`, \`pending\` or no explicit \`sent\` confirmation, ARTSTUDIO keeps the item in an awaiting-confirmation state.
+
+Scheduled items are checked once per minute by the server process. For reliable production scheduling, run the server as a persistent service or move the queue worker to a dedicated worker process.
+
+## Environment
+
+See \`.env.example\`. Never commit \`.env\`, API keys, OAuth tokens, or database files.
+
+## Important productization notes
+
+This repository is an early working starter, not yet a production SaaS ready to sell to the public. Before onboarding paying customers, add:
+1. Tenant-aware authentication, workspace isolation and roles.
+2. Managed secret storage/KMS and OAuth account connection flows for each social platform.
+3. Billing, usage metering, plan limits, audit logs and data export/deletion.
+4. A persistent job queue, media storage, observability, rate limiting and security testing.
+5. Platform-specific publisher adapters and the required platform approvals.
+
+The local starter uses a single workspace database. Do not expose it publicly with customer data until tenant authentication and isolation are implemented.
 
 ## License
+
 MIT

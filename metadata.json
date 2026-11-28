@@ -1,6 +1,5 @@
 {
-  "name": "ASET",
-  "description": "Minimalist, in-depth stock market analysis tool using real-time official data.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "ARTSTUDIO",
+  "description": "A simple, personalized content engine for every business.",
+  "requestFramePermissions": []
 }
