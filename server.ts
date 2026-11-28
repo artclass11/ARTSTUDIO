@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { santTukaramDemo } from "./server/demoContent.js";
+import { renderShortVideo, videoRendererAvailable } from "./server/videoRenderer.js";
 
 dotenv.config();
 
@@ -54,6 +55,13 @@ db.exec(`
     created_at TEXT NOT NULL, scheduled_at TEXT, published_at TEXT,
     platform_url TEXT, platform_post_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS video_renders (
+    content_id TEXT PRIMARY KEY REFERENCES content_items(id) ON DELETE CASCADE,
+    video_url TEXT NOT NULL,
+    duration_seconds REAL NOT NULL,
+    has_voiceover INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
   );
 `);
 
@@ -272,7 +280,8 @@ async function publishViaBridge(item: any) {
   }
 }
 
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "35mb" }));
+app.use("/media", express.static(path.join(dataDir, "media"), { maxAge: "1h" }));
 app.get("/api/health", (_req, res) => res.json({
   ok: true, app: "ARTSTUDIO", version: "0.1.0",
   encryptionConfigured: true,
@@ -413,8 +422,63 @@ app.post("/api/content/generate", async (req, res) => {
   } catch (error) { jsonError(res, error, 502); }
 });
 app.get("/api/content", (_req, res) => {
-  const rows = db.prepare("SELECT * FROM content_items ORDER BY created_at DESC LIMIT 100").all() as any[];
-  res.json(rows.map(row => ({ ...row, payload: JSON.parse(row.payload_json) })));
+  const rows = db.prepare(`
+    SELECT c.*, r.video_url AS rendered_video_url, r.duration_seconds AS video_duration,
+           r.has_voiceover AS has_voiceover
+    FROM content_items c LEFT JOIN video_renders r ON r.content_id = c.id
+    ORDER BY c.created_at DESC LIMIT 100
+  `).all() as any[];
+  res.json(rows.map(row => ({ ...row, has_voiceover: Boolean(row.has_voiceover), payload: JSON.parse(row.payload_json) })));
+});
+
+app.get("/api/video/status", async (_req, res) => {
+  res.json({ available: await videoRendererAvailable(), format: "MP4", resolution: "1080x1920", audio: "optional uploaded voiceover" });
+});
+
+app.post("/api/content/:id/render-video", async (req, res) => {
+  try {
+    const item = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id) as any;
+    if (!item) throw new Error("Content draft not found.");
+    if (!["reel", "short", "video"].includes(String(item.format).toLowerCase())) {
+      throw new Error("Only Reel / Short video drafts can be rendered. Change the content format to Reel / Short first.");
+    }
+
+    let voiceover: Buffer | undefined;
+    let voiceoverExtension = ".mp3";
+    const dataUrl = typeof req.body?.voiceoverDataUrl === "string" ? req.body.voiceoverDataUrl : "";
+    if (dataUrl) {
+      if (dataUrl.length > 33_500_000) throw new Error("Voiceover is too large. Keep the recording under 24 MB.");
+      const match = dataUrl.match(/^data:audio\\/(wav|mpeg|mp4|x-m4a|ogg|webm);base64,([A-Za-z0-9+/=]+)$/i);
+      if (!match) throw new Error("Use an MP3, WAV, M4A, OGG or WebM audio file for narration.");
+      voiceover = Buffer.from(match[2], "base64");
+      if (voiceover.length > 24 * 1024 * 1024) throw new Error("Voiceover is too large. Keep the recording under 24 MB.");
+      const extensionByType: Record<string, string> = { wav: ".wav", mpeg: ".mp3", mp4: ".m4a", "x-m4a": ".m4a", ogg: ".ogg", webm: ".webm" };
+      voiceoverExtension = extensionByType[match[1].toLowerCase()] || ".mp3";
+    }
+
+    const payload = JSON.parse(item.payload_json);
+    const brand = getBrand();
+    const filename = String(req.params.id).replace(/[^a-zA-Z0-9_-]/g, "_") + ".mp4";
+    const outputPath = path.join(dataDir, "media", "videos", filename);
+    const rendered = await renderShortVideo({
+      contentId: item.id,
+      payload,
+      brandName: brand.businessName || "Your brand",
+      contactHandle: brand.contactHandle,
+      accentColor: brand.primaryColor,
+      voiceover,
+      voiceoverExtension,
+      outputPath
+    });
+    const videoUrl = "/media/videos/" + filename;
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO video_renders (content_id, video_url, duration_seconds, has_voiceover, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(content_id) DO UPDATE SET video_url=excluded.video_url,
+      duration_seconds=excluded.duration_seconds, has_voiceover=excluded.has_voiceover, created_at=excluded.created_at`)
+      .run(item.id, videoUrl, rendered.durationSeconds, rendered.hasVoiceover ? 1 : 0, now);
+    res.json({ ok: true, videoUrl, ...rendered, createdAt: now });
+  } catch (error) { jsonError(res, error, 500); }
 });
 app.post("/api/content/:id/schedule", (req, res) => {
   try {
