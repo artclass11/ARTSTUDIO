@@ -448,7 +448,7 @@ app.post("/api/content/:id/render-video", async (req, res) => {
     const dataUrl = typeof req.body?.voiceoverDataUrl === "string" ? req.body.voiceoverDataUrl : "";
     if (dataUrl) {
       if (dataUrl.length > 33_500_000) throw new Error("Voiceover is too large. Keep the recording under 24 MB.");
-      const match = dataUrl.match(/^data:audio\\/(wav|mpeg|mp4|x-m4a|ogg|webm);base64,([A-Za-z0-9+/=]+)$/i);
+      const match = dataUrl.match(/^data:audio\/(wav|mpeg|mp4|x-m4a|ogg|webm);base64,([A-Za-z0-9+/=]+)$/i);
       if (!match) throw new Error("Use an MP3, WAV, M4A, OGG or WebM audio file for narration.");
       voiceover = Buffer.from(match[2], "base64");
       if (voiceover.length > 24 * 1024 * 1024) throw new Error("Voiceover is too large. Keep the recording under 24 MB.");
