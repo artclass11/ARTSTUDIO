@@ -25,7 +25,7 @@ No local terminal, `.env` file or encryption-key editing is needed for a private
 
 The sample is based on the Internet Archive item **[संत तुकाराम गाथा](https://archive.org/details/sant-tukaram-gatha)**. Its metadata identifies Marathi as the language and displays Public Domain Mark 1.0. The demo uses short abhang excerpts and original explanatory copy. Check the specific scan/edition and all third-party material before commercial reuse.
 
-The demo contains copy and video scripts/storyboards, not rendered MP4 files.
+The demo includes two Marathi Reel / Short drafts that can be rendered as vertical MP4 videos in **Video Studio**. Open Video Studio, optionally add a recorded Marathi voiceover (MP3, WAV, M4A, OGG or WebM), and select **Render MP4**. Without a recording, ARTSTUDIO exports an animated, silent MP4; it does not invent or synthesize a spoken voice.
 
 ## Connect an AI model
 
@@ -50,7 +50,7 @@ For production hosting, set a stable `APP_ENCRYPTION_KEY` in the host's secret m
 
 ## Publishing status
 
-The starter includes a content queue, a local schedule worker and a generic publishing webhook. It does **not** yet contain production-ready direct OAuth/publishing adapters for Instagram, Facebook, TikTok or YouTube.
+The starter includes a local MP4 renderer for Reel / Short drafts (FFmpeg + Sharp), a content queue, a local schedule worker and a generic publishing webhook. It does **not** yet contain production-ready direct OAuth/publishing adapters for Instagram, Facebook, TikTok or YouTube.
 
 For publishing, configure an HTTPS publishing bridge and platform-authorized adapters. The bridge must return `status: "sent"` plus a platform post ID or URL before ARTSTUDIO marks content as sent. A generic HTTP success response is not proof of publication.
 
@@ -58,7 +58,7 @@ Scheduled items are checked once per minute while the server process is running.
 
 ## Local Windows setup
 
-Requirements: Node.js 22+ and Git.
+Requirements: Node.js 22+, Git and FFmpeg. For correct Marathi text, install a Devanagari font such as Noto Sans Devanagari (Windows also commonly includes Nirmala UI).
 
 ```powershell
 git clone https://github.com/artclass11/ARTSTUDIO.git
@@ -67,7 +67,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The app generates a local encryption key automatically on first start.
+Open http://localhost:3000. The app generates a local encryption key automatically on first start. Install FFmpeg and ensure `ffmpeg` is available on PATH (or set `FFMPEG_PATH`).
 
 ## Important
 
