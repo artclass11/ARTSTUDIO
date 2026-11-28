@@ -376,7 +376,8 @@ export default function App() {
                 </div>
                 <div className="flex flex-col gap-3">
                   <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"visual-"+item.id}>Business photos / product images</label>
-                  <input id={"visual-"+item.id} className="field text-xs" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e=>setVisualFiles(old=>({...old,[item.id]:Array.from(e.target.files || []).slice(0,8)}))}/>\n                  <p className="text-xs leading-5 text-[#858c7d]">{visualFiles[item.id]?.length ? visualFiles[item.id].length+" images selected" : "Optional · JPG, PNG or WebP · up to 8 images"}</p>
+                  <input id={"visual-"+item.id} className="field text-xs" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e=>setVisualFiles(old=>({...old,[item.id]:Array.from(e.target.files || []).slice(0,8)}))}/>
+                  <p className="text-xs leading-5 text-[#858c7d]">{visualFiles[item.id]?.length ? visualFiles[item.id].length+" images selected" : "Optional · JPG, PNG or WebP · up to 8 images"}</p>
                   <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"voice-"+item.id}>Optional voiceover recording</label>
                   <input id={"voice-"+item.id} className="field text-xs" type="file" accept="audio/*" onChange={e=>{const selected=e.target.files?.[0];setVoiceoverFiles(old=>{const next={...old};if(selected)next[item.id]=selected;else delete next[item.id];return next;});}}/>
                   <p className="text-xs leading-5 text-[#858c7d]">{voiceoverFiles[item.id]?.name || "MP3, WAV, M4A, OGG or WebM · max 24 MB"}</p>
