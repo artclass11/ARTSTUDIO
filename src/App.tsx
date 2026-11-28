@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  Sparkles, LayoutTemplate, Building2, Plug, Send, CalendarClock, Copy, Check,
+  Sparkles, LayoutTemplate, Building2, Plug, Send, CalendarClock, Copy, Check, BookOpenText,
   Plus, Trash2, ExternalLink, Instagram, Youtube, Facebook, Linkedin, Globe2,
   LoaderCircle, WandSparkles, MessageCircle, ArrowUpRight, CircleCheck, AlertCircle,
   Link2, RefreshCw, FileText, Clapperboard, Layers3, Image, Mail, ChevronRight
@@ -80,6 +80,7 @@ export default function App() {
   const [mcpForm,setMcpForm] = useState({name:"",url:"",bearerToken:""});
   const [mcpLoading,setMcpLoading] = useState(false);
   const [scheduleAt,setScheduleAt] = useState("");
+  const [demoLoading,setDemoLoading] = useState(false);
 
   const refresh = async () => {
     const [b,p,m,c,s] = await Promise.all([
@@ -137,6 +138,16 @@ export default function App() {
     try {const r=await api("/api/content/"+id+"/publish",{method:"POST",body:"{}"});setMessage(r.status==="sent"?"Publication confirmed by the bridge.":"Request accepted, waiting for platform confirmation.");await refresh();}
     catch(e:any){setError(e.message);setMessage("");await refresh();}
   };
+  const loadTukaramDemo = async () => {
+    setDemoLoading(true);setError("");setMessage("");
+    try {
+      await api("/api/demo/sant-tukaram/load",{method:"POST",body:"{}"});
+      await refresh();
+      setMessage("संत तुकाराम गाथा डेमो तयार आहे. १ पोस्ट, १ कॅरोसेल आणि २ व्हिडिओ स्क्रिप्ट्स ड्राफ्टमध्ये जोडल्या आहेत.");
+      setSection("publishing");
+    } catch(e:any) { setError(e.message); }
+    finally { setDemoLoading(false); }
+  };
   const schedule = async (id:string) => {
     setError("");setMessage("");
     try {await api("/api/content/"+id+"/schedule",{method:"POST",body:JSON.stringify({scheduledAt:new Date(scheduleAt).toISOString()})});setMessage("Content scheduled.");await refresh();}
@@ -145,6 +156,7 @@ export default function App() {
 
   const nav = [
     {id:"create",label:"Create content",icon:Sparkles},
+    {id:"demo",label:"Demo pack",icon:BookOpenText},
     {id:"brand",label:"Your brand",icon:Building2},
     {id:"connect",label:"AI & tools",icon:Plug},
     {id:"publishing",label:"Publishing",icon:Send}
@@ -187,7 +199,7 @@ export default function App() {
 
         <div className="mx-auto max-w-[1180px] px-5 py-7 md:px-9 md:py-10">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-            <div><div className="eyebrow mb-2">ARTSTUDIO WORKSPACE</div><h1 className="display-font text-3xl font-extrabold tracking-tight md:text-[38px]">{section==="create"?"Make something people remember.":section==="brand"?"Make it sound like you.":section==="connect"?"Bring your favourite tools.":"One place for what goes live."}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#9da294]">{section==="create"?"Tell us what your business needs today. ARTSTUDIO will shape it around your brand.":section==="brand"?"Share a few simple details once. Every new post will use your business identity.":section==="connect"?"Choose your AI model and connect useful tools. Your API keys stay on your server.":"Review drafts, schedule them, and send them through your publishing bridge."}</p></div>
+            <div><div className="eyebrow mb-2">ARTSTUDIO WORKSPACE</div><h1 className="display-font text-3xl font-extrabold tracking-tight md:text-[38px]">{section==="create"?"Make something people remember.":section==="brand"?"Make it sound like you.":section==="demo"?"Explore a Marathi demo.":section==="connect"?"Bring your favourite tools.":"One place for what goes live."}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#9da294]">{section==="create"?"Tell us what your business needs today. ARTSTUDIO will shape it around your brand.":section==="brand"?"Share a few simple details once. Every new post will use your business identity.":section==="demo"?"A ready-made Marathi content pack based on Sant Tukaram Gatha.":section==="connect"?"Choose your AI model and connect useful tools. Your API keys stay on your server.":"Review drafts, schedule them, and send them through your publishing bridge."}</p></div>
             <div className="flex items-center gap-2 rounded-full border border-[#34372f] bg-[#181a16] px-3 py-2 text-xs text-[#c1c7b6]"><span className="h-2 w-2 rounded-full bg-[#d6f17c]"/>{providers.length} AI model{providers.length===1?"":"s"} connected</div>
           </div>
 
@@ -274,6 +286,40 @@ export default function App() {
             </section>
           </div>}
 
+          {section==="demo" && <div className="space-y-6">
+            <section className="panel overflow-hidden">
+              <div className="grid gap-6 p-5 md:grid-cols-[minmax(0,1fr)_300px] md:p-7">
+                <div>
+                  <div className="eyebrow mb-2">ARTSTUDIO · MARATHI DEMO</div>
+                  <h2 className="display-font text-3xl font-extrabold">संत तुकाराम गाथा</h2>
+                  <p className="mt-3 max-w-2xl text-sm leading-7 text-[#aab1a0]">पहिल्या डेमोसाठी संत तुकाराम महाराजांच्या ‘जे का रंजले गांजले’ या अभंगावर आधारित मराठी पोस्ट, कॅरोसेल आणि दोन शॉर्ट-व्हिडिओ स्क्रिप्ट्स तयार केल्या आहेत. प्रत्येक ड्राफ्टमध्ये मूळ स्रोत आणि स्वतंत्र भावार्थ दिला आहे.</p>
+                  <a href="https://archive.org/details/sant-tukaram-gatha" target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[#d6f17c]">मूळ गाथा पाहा <ExternalLink size={14}/></a>
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">मराठी</span>
+                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">१ सोशल पोस्ट</span>
+                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">१ कॅरोसेल</span>
+                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">२ व्हिडिओ स्क्रिप्ट्स</span>
+                  </div>
+                  <button className="btn-primary mt-6 inline-flex items-center gap-2" onClick={loadTukaramDemo} disabled={demoLoading}>{demoLoading?<LoaderCircle size={16} className="animate-spin"/>:<Plus size={16}/>}डेमो ड्राफ्ट्स जोडा</button>
+                  <p className="mt-3 text-xs leading-5 text-[#828a7a]">डेमो तुमच्या कंटेंट क्यूमध्ये ड्राफ्ट म्हणून जोडला जाईल. विद्यमान कस्टम ब्रँड प्रोफाइल बदलला जाणार नाही.</p>
+                </div>
+                <div className="rounded-2xl border border-[#373b30] bg-[#141611] p-5">
+                  <div className="eyebrow mb-3">DEMO THEME</div>
+                  <div className="display-font text-2xl font-extrabold leading-tight">करुणा हीच खरी भक्ती.</div>
+                  <div className="mt-4 h-1 w-14 rounded-full bg-[#d6f17c]"/>
+                  <p className="mt-4 text-sm leading-6 text-[#aeb5a4]">दुःखात असलेल्या व्यक्तीला आपले मानणे, तिचे म्हणणे ऐकणे आणि शक्य तिथे मदत करणे.</p>
+                  <div className="mt-5 border-t border-[#34382f] pt-4 text-xs text-[#818878]">स्रोत: संत तुकाराम गाथा · ‘जे का रंजले गांजले’</div>
+                </div>
+              </div>
+            </section>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="panel p-5"><div className="eyebrow mb-2">01 · INSTAGRAM POST</div><h3 className="font-bold">खरा साधुपणा कुठे दिसतो?</h3><p className="mt-2 text-sm leading-6 text-[#aeb5a4]">माणुसकी, करुणा आणि दुःखी व्यक्तीला आपले मानण्याचा संदेश.</p><div className="mt-4 rounded-xl bg-[#d6f17c] p-4 text-[#171a12]"><div className="text-xs font-bold uppercase tracking-wider opacity-60">SANT TUKARAM · ABHANG</div><div className="display-font mt-3 text-xl font-extrabold leading-relaxed">जे का रंजले गांजले ।<br/>त्यासी म्हणे जो आपुले ॥</div><div className="mt-3 text-xs font-semibold opacity-70">करुणा · माणुसकी · सज्जनता</div></div></div>
+              <div className="panel p-5"><div className="eyebrow mb-2">02 · INSTAGRAM CAROUSEL</div><h3 className="font-bold">देव कुठे दिसतो?</h3><p className="mt-2 text-sm leading-6 text-[#aeb5a4]">५ स्लाइड्स: अभंगातील विचार, साधा भावार्थ आणि दैनंदिन कृती.</p><div className="mt-4 grid grid-cols-5 gap-1.5">{["खरा साधुपणा?","अभंगातील विचार","करुणा म्हणजे?","आज काय करू?","विचार कृतीत"].map((label,i)=><div key={label} className="flex aspect-[3/4] items-end rounded-lg bg-[#262a21] p-2 text-[10px] font-bold leading-tight text-[#e8eadf]"><span>{String(i+1).padStart(2,"0")}<br/>{label}</span></div>)}</div></div>
+              <div className="panel p-5"><div className="eyebrow mb-2">03 · INSTAGRAM REEL</div><h3 className="font-bold">खरा साधू कोण?</h3><p className="mt-2 text-sm leading-6 text-[#aeb5a4]">३०–३५ सेकंदांचा व्हॉइसओव्हर, ५ शॉट्स आणि ऑन-स्क्रीन मजकूर.</p><div className="mt-4 rounded-xl bg-[#141611] p-4 text-sm leading-6 text-[#d5d9cc]">“देव कुठे शोधता? … अडचणीत असलेल्या माणसाला आपले मानणे, त्याचे दुःख समजून घेणे आणि शक्य तिथे मदत करणे — हीच खरी सज्जनता.”</div></div>
+              <div className="panel p-5"><div className="eyebrow mb-2">04 · YOUTUBE SHORT</div><h3 className="font-bold">मन लोण्यासारखं मऊ असावं</h3><p className="mt-2 text-sm leading-6 text-[#aeb5a4]">४५–६० सेकंदांची मराठी स्क्रिप्ट, दृश्य योजना आणि शेवटचा स्रोत क्रेडिट.</p><div className="mt-4 rounded-xl bg-[#141611] p-4 text-sm leading-6 text-[#d5d9cc]">“कोमल मन म्हणजे कमकुवतपणा नाही; ती खरी ताकद आहे.” — रोजच्या वागण्यात करुणा आणण्याचा विचार.</div></div>
+            </div>
+            <div className="rounded-2xl border border-[#34382f] bg-[#171a14] p-4 text-xs leading-5 text-[#9ba291]">स्रोत नोंद: Internet Archive वरील ‘संत तुकाराम गाथा’ आयटममध्ये मराठी भाषा आणि Public Domain Mark 1.0 अशी नोंद दिसते. डेमोमध्ये अभंगाच्या मर्यादित ओळी व स्वतंत्र भावार्थ वापरले आहेत. अंतिम व्यावसायिक वापरापूर्वी निवडलेल्या स्कॅन/आवृत्तीची नोंद स्वतः तपासा.</div>
+          </div>}
           {section==="publishing" && <div className="space-y-6">
             <div className="grid gap-4 md:grid-cols-3">
               <div className="panel p-5"><div className="eyebrow">CONTENT DRAFTS</div><div className="display-font mt-2 text-3xl font-extrabold">{items.length}</div><p className="mt-1 text-xs text-[#858c7d]">Created in this workspace</p></div>

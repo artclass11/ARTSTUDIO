@@ -2,106 +2,78 @@
 
 **A simple, personalized content engine for every business.**
 
-ARTSTUDIO helps a business describe its brand once, connect the AI model and tools it already uses, create on-brand content, and move that content into a publishing workflow.
+ARTSTUDIO helps any business describe its brand once, connect an AI model, create on-brand content and manage a social publishing workflow.
 
-Contact: [@amormagics](https://www.instagram.com/amormagics/)
+Contact: **[@amormagics](https://www.instagram.com/amormagics/)**
 
-## Product principles
+## Start in GitHub Codespaces
 
-- **Easy for non-technical owners:** explain the business in normal language; ARTSTUDIO turns that into a reusable brand profile.
-- **Personalized by default:** content uses the business, audience, location, offer, tone, language and call-to-action.
-- **Model-choice freedom:** connect OpenAI-compatible APIs, Anthropic, Google Gemini or a local Ollama endpoint. Add another adapter without rebuilding the product.
-- **MCP-ready:** connect remote Model Context Protocol servers over Streamable HTTP and discover/call their tools.
-- **Create once, adapt per channel:** posts, Reels/Shorts scripts, carousels, Stories and promotional copy.
-- **Publishing is verified:** a post is only marked sent when the configured publishing bridge returns \`status: "sent"\` with confirmation data.
+1. Sign in to GitHub.
+2. Open **[ARTSTUDIO in Codespaces](https://codespaces.new/artclass11/ARTSTUDIO?quickstart=1)**.
+3. Create a Codespace from the `main` branch.
+4. Wait for first-time setup. Dependencies install and the app starts on port `3000`.
+5. Open the forwarded **ARTSTUDIO** port in the browser.
 
-## Current starter features
+No local terminal, `.env` file or encryption-key editing is needed for a private Codespaces demo.
 
-- Brand profile editor with industry, audience, language, tone, goal and CTA.
-- AI provider connection screen; API secrets are encrypted at rest with AES-256-GCM.
-- Remote MCP server connection, tool discovery and explicit tool invocation.
-- AI content generation with a structured content payload.
-- Draft history, schedule queue and publish-now workflow.
-- Generic publishing bridge webhook so a business can connect a platform adapter without the app hard-coding every social network.
+## First demo: Sant Tukaram Gatha
 
-## Run locally
+1. Open the **Demo pack** section.
+2. Preview the Marathi sample post, carousel and two short-video scripts.
+3. Click **डेमो ड्राफ्ट्स जोडा**.
+4. Open **Publishing** to review the four drafts.
 
-Requirements: Node.js 22+, npm, and a supported AI API key or local Ollama model.
+The sample is based on the Internet Archive item **[संत तुकाराम गाथा](https://archive.org/details/sant-tukaram-gatha)**. Its metadata identifies Marathi as the language and displays Public Domain Mark 1.0. The demo uses short abhang excerpts and original explanatory copy. Check the specific scan/edition and all third-party material before commercial reuse.
 
-\`\`\`bash
-npm install
-cp .env.example .env
-\`\`\`
-
-Generate a 32-byte encryption key and put the result in \`APP_ENCRYPTION_KEY\`:
-
-\`\`\`bash
-openssl rand -hex 32
-\`\`\`
-
-Then run:
-
-\`\`\`bash
-npm run dev
-\`\`\`
-
-Open http://localhost:3000.
+The demo contains copy and video scripts/storyboards, not rendered MP4 files.
 
 ## Connect an AI model
 
-In **AI & tools**, choose the provider type, enter the model name, API endpoint when required, and your API key. The application stores the API key encrypted; it never sends it to the browser again.
+Open **AI & tools** and add your own provider and API key:
+- OpenAI-compatible APIs (OpenAI, DeepSeek, OpenRouter, Groq, Together, vLLM).
+- Anthropic.
+- Google Gemini.
+- Local Ollama.
 
-Provider types:
-- **OpenAI-compatible:** OpenAI, OpenRouter, DeepSeek, Groq, Together, vLLM and compatible gateways.
-- **Anthropic:** Anthropic Messages API.
-- **Google Gemini:** Gemini generateContent API.
-- **Ollama:** local Ollama OpenAI-compatible endpoint (default \`http://127.0.0.1:11434/v1\`).
+The app encrypts provider keys on the server. For a private first run, it generates a local key in `data/.encryption-key`. Keep that file and the database together. If you delete the key, previously stored API keys cannot be decrypted.
 
-The provider adapter layer is intentionally isolated in \`server.ts\` so more model vendors can be added independently.
+For production hosting, set a stable `APP_ENCRYPTION_KEY` in the host's secret manager.
 
-## Connect an MCP server
+## Create your own business content
 
-In **AI & tools**, add a remote MCP endpoint using Streamable HTTP, for example \`https://your-mcp-host.example.com/mcp\`. ARTSTUDIO uses the official TypeScript MCP client to negotiate the connection, list tools and invoke an explicitly selected tool. Protected MCP endpoints can use a bearer token.
+1. Open **Your brand**.
+2. Enter business name, type, description, audience, location, tone, language and call to action.
+3. Save the profile.
+4. Connect a model under **AI & tools**.
+5. Open **Create content**, select a platform and format, and describe the content in everyday language.
+6. Review the generated draft before scheduling or publishing.
 
-MCP is an integration surface, not an instruction source: tool output is treated as untrusted data. Only invoke tools the workspace owner has chosen.
+## Publishing status
 
-## Publishing bridge
+The starter includes a content queue, a local schedule worker and a generic publishing webhook. It does **not** yet contain production-ready direct OAuth/publishing adapters for Instagram, Facebook, TikTok or YouTube.
 
-Social platforms require different account permissions, OAuth flows, media formats and app reviews. Rather than pretending one token can publish everywhere, ARTSTUDIO uses a small adapter contract.
+For publishing, configure an HTTPS publishing bridge and platform-authorized adapters. The bridge must return `status: "sent"` plus a platform post ID or URL before ARTSTUDIO marks content as sent. A generic HTTP success response is not proof of publication.
 
-Set:
+Scheduled items are checked once per minute while the server process is running. Keep the server running for the local schedule worker to operate.
 
-- \`SOCIAL_PUBLISH_WEBHOOK_URL\` — HTTPS endpoint for your publishing bridge (for example, your own n8n workflow or hosted connector).
-- \`SOCIAL_PUBLISH_WEBHOOK_TOKEN\` — optional bearer token sent to that endpoint.
+## Local Windows setup
 
-ARTSTUDIO sends the selected platform, format, brand profile and content payload. The bridge should respond with JSON similar to:
+Requirements: Node.js 22+ and Git.
 
-\`\`\`json
-{
-  "status": "sent",
-  "platformPostId": "platform-generated-id",
-  "platformUrl": "https://social.example/post/123"
-}
-\`\`\`
+```powershell
+git clone https://github.com/artclass11/ARTSTUDIO.git
+cd ARTSTUDIO
+npm install
+npm run dev
+```
 
-A 2xx response alone is **not** treated as proof of publication. If the bridge returns \`queued\`, \`pending\` or no explicit \`sent\` confirmation, ARTSTUDIO keeps the item in an awaiting-confirmation state.
+Open http://localhost:3000. The app generates a local encryption key automatically on first start.
 
-Scheduled items are checked once per minute by the server process. For reliable production scheduling, run the server as a persistent service or move the queue worker to a dedicated worker process.
+## Important
 
-## Environment
+This is a single-workspace starter for demos and private testing, not a production multi-tenant SaaS. Before onboarding paying customers, add account authentication and tenant isolation, platform OAuth and publishing adapters, media generation/storage, persistent background jobs, billing, usage limits, backups, audit logging and security tests.
 
-See \`.env.example\`. Never commit \`.env\`, API keys, OAuth tokens, or database files.
-
-## Important productization notes
-
-This repository is an early working starter, not yet a production SaaS ready to sell to the public. Before onboarding paying customers, add:
-1. Tenant-aware authentication, workspace isolation and roles.
-2. Managed secret storage/KMS and OAuth account connection flows for each social platform.
-3. Billing, usage metering, plan limits, audit logs and data export/deletion.
-4. A persistent job queue, media storage, observability, rate limiting and security testing.
-5. Platform-specific publisher adapters and the required platform approvals.
-
-The local starter uses a single workspace database. Do not expose it publicly with customer data until tenant authentication and isolation are implemented.
+Never commit `.env`, `data/`, API keys, OAuth tokens or the local encryption key.
 
 ## License
 

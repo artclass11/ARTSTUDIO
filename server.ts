@@ -7,6 +7,7 @@ import cron from "node-cron";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { santTukaramDemo } from "./server/demoContent.js";
 
 dotenv.config();
 
@@ -76,13 +77,45 @@ if (!savedBrand) {
   db.prepare("INSERT INTO brand_profile (id, payload, updated_at) VALUES (1, ?, ?)").run(JSON.stringify(defaultBrand), new Date().toISOString());
 }
 
+let cachedEncryptionKey: Buffer | null = null;
+
 function encryptionKey(): Buffer {
-  const value = process.env.APP_ENCRYPTION_KEY || "";
-  if (!/^[a-fA-F0-9]{64}$/.test(value)) {
-    throw new Error("Set APP_ENCRYPTION_KEY to a 64-character hex key. Generate one with: openssl rand -hex 32");
+  if (cachedEncryptionKey) return cachedEncryptionKey;
+  const configured = process.env.APP_ENCRYPTION_KEY || "";
+  if (configured) {
+    if (!/^[a-fA-F0-9]{64}$/.test(configured)) {
+      throw new Error("APP_ENCRYPTION_KEY must be exactly 64 hexadecimal characters.");
+    }
+    cachedEncryptionKey = Buffer.from(configured, "hex");
+    return cachedEncryptionKey;
   }
-  return Buffer.from(value, "hex");
+
+  // A private local key makes first-run setup frictionless in Codespaces and locally.
+  const keyPath = path.join(dataDir, ".encryption-key");
+  try {
+    const existing = fs.readFileSync(keyPath, "utf8").trim();
+    if (!/^[a-fA-F0-9]{64}$/.test(existing)) {
+      throw new Error("The local encryption key is invalid. Restore data/.encryption-key or configure APP_ENCRYPTION_KEY.");
+    }
+    cachedEncryptionKey = Buffer.from(existing, "hex");
+    return cachedEncryptionKey;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  const generated = crypto.randomBytes(32).toString("hex");
+  try {
+    fs.writeFileSync(keyPath, generated + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return encryptionKey();
+    throw error;
+  }
+  cachedEncryptionKey = Buffer.from(generated, "hex");
+  return cachedEncryptionKey;
 }
+
+// Create or validate the encryption key during server startup.
+encryptionKey();
 function seal(value: string) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
@@ -242,7 +275,8 @@ async function publishViaBridge(item: any) {
 app.use(express.json({ limit: "2mb" }));
 app.get("/api/health", (_req, res) => res.json({
   ok: true, app: "ARTSTUDIO", version: "0.1.0",
-  encryptionConfigured: /^[a-fA-F0-9]{64}$/.test(process.env.APP_ENCRYPTION_KEY || ""),
+  encryptionConfigured: true,
+  encryptionKeyStorage: process.env.APP_ENCRYPTION_KEY ? "environment" : "local-file",
   publishingConfigured: Boolean(process.env.SOCIAL_PUBLISH_WEBHOOK_URL)
 }));
 
@@ -324,6 +358,41 @@ app.post("/api/mcp/:id/call", async (req, res) => {
 app.delete("/api/mcp/:id", (req, res) => {
   db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(req.params.id);
   res.json({ ok: true });
+});
+
+// Curated Marathi demo content sourced from the Sant Tukaram Gatha.
+app.get("/api/demo/sant-tukaram", (_req, res) => {
+  res.json({
+    source: santTukaramDemo.source,
+    brand: santTukaramDemo.brand,
+    items: santTukaramDemo.items.map(({ id, platform, format, brief, payload }) => ({ id, platform, format, brief, payload }))
+  });
+});
+
+app.post("/api/demo/sant-tukaram/load", (_req, res) => {
+  try {
+    const currentBrand = getBrand();
+    const useDemoBrand = !currentBrand.businessName || currentBrand.businessName === "Your business";
+    if (useDemoBrand) {
+      db.prepare("UPDATE brand_profile SET payload = ?, updated_at = ? WHERE id = 1")
+        .run(JSON.stringify(santTukaramDemo.brand), new Date().toISOString());
+    }
+    const insert = db.prepare("INSERT OR IGNORE INTO content_items (id, platform, format, brief, payload_json, status, created_at) VALUES (?, ?, ?, ?, ?, 'draft', ?)");
+    const now = new Date().toISOString();
+    const addMany = db.transaction(() => santTukaramDemo.items.forEach(item => {
+      insert.run(item.id, item.platform, item.format, item.brief, JSON.stringify(item.payload), now);
+    }));
+    addMany();
+    const ids = santTukaramDemo.items.map(item => item.id);
+    const rows = db.prepare("SELECT * FROM content_items WHERE id IN (?, ?, ?, ?) ORDER BY created_at DESC")
+      .all(...ids) as any[];
+    res.status(201).json({
+      ok: true,
+      brandApplied: useDemoBrand,
+      created: rows.map(row => ({ ...row, payload: JSON.parse(row.payload_json) })),
+      message: "Sant Tukaram demo drafts are ready. Review every draft before publishing."
+    });
+  } catch (error) { jsonError(res, error, 500); }
 });
 
 app.post("/api/content/generate", async (req, res) => {
