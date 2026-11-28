@@ -280,7 +280,7 @@ async function publishViaBridge(item: any) {
   }
 }
 
-app.use(express.json({ limit: "35mb" }));
+app.use(express.json({ limit: "70mb" }));
 app.use("/media", express.static(path.join(dataDir, "media"), { maxAge: "1h" }));
 app.get("/api/health", (_req, res) => res.json({
   ok: true, app: "ARTSTUDIO", version: "0.1.0",
