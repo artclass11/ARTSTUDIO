@@ -177,7 +177,7 @@ export default function App() {
     try {
       await api("/api/demo/sant-tukaram/load",{method:"POST",body:"{}"});
       await refresh();
-      setMessage("संत तुकाराम गाथा डेमो तयार आहे. १ पोस्ट, १ कॅरोसेल आणि २ व्हिडिओ स्क्रिप्ट्स ड्राफ्टमध्ये जोडल्या आहेत.");
+      setMessage("संत तुकाराम गाथा डेमो तयार आहे. १ पोस्ट, १ कॅरोसेल आणि २ व्हिडिओ ड्राफ्ट्स जोडले आहेत. Video Studio मधून MP4 तयार करा.");
       setSection("publishing");
     } catch(e:any) { setError(e.message); }
     finally { setDemoLoading(false); }
