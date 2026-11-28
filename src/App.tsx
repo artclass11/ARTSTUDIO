@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Sparkles, LayoutTemplate, Building2, Plug, Send, CalendarClock, Copy, Check,
   Plus, Trash2, ExternalLink, Instagram, Youtube, Facebook, Linkedin, Globe2,
@@ -47,7 +48,7 @@ async function api<T=any>(url:string, init:RequestInit={}):Promise<T> {
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data as T;
 }
-function Field({label,children}:{label:string;children:React.ReactNode}) {
+function Field({label,children}:{label:string;children:ReactNode}) {
   return <label className="block space-y-2"><span className="text-sm font-medium text-[#dfe2d8]">{label}</span>{children}</label>;
 }
 function Status({value}:{value:string}) {
@@ -207,7 +208,7 @@ export default function App() {
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#858c7d]"><span>Using {brand.businessName} · {brand.language} · {brand.tone}</span><span>{brief.length}/3000</span></div>
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#30332b] pt-5">
                 <div className="text-xs text-[#a3aa98]">{providers.length? "Model: "+(providers.find(p=>p.id===providerId)?.name || "Choose a model"):"Connect an AI model to begin."}</div>
-                <button className="btn-primary inline-flex items-center gap-2" onClick={generate} disabled={loading}>{loading?<LoaderCircle size={16} className="animate-spin"/>:<Sparkles size={16}/ >}{loading?"Creating…":"Create content"}</button>
+                <button className="btn-primary inline-flex items-center gap-2" onClick={generate} disabled={loading}>{loading?<LoaderCircle size={16} className="animate-spin"/>:<Sparkles size={16} />}{loading?"Creating…":"Create content"}</button>
               </div>
             </section>
             <aside className="space-y-5">
