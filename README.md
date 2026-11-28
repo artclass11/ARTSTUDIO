@@ -25,7 +25,7 @@ No local terminal, `.env` file or encryption-key editing is needed for a private
 
 The sample is based on the Internet Archive item **[संत तुकाराम गाथा](https://archive.org/details/sant-tukaram-gatha)**. Its metadata identifies Marathi as the language and displays Public Domain Mark 1.0. The demo uses short abhang excerpts and original explanatory copy. Check the specific scan/edition and all third-party material before commercial reuse.
 
-The demo includes two Marathi Reel / Short drafts that can be rendered as vertical MP4 videos in **Video Studio**. Open Video Studio, optionally add a recorded Marathi voiceover (MP3, WAV, M4A, OGG or WebM), and select **Render MP4**. Without a recording, ARTSTUDIO exports an animated, silent MP4; it does not invent or synthesize a spoken voice.
+The demo includes two Marathi Reel / Short drafts that can be rendered as vertical MP4 videos in **Video Studio**. Open Video Studio, optionally add a recorded Marathi voiceover (MP3, WAV, M4A, OGG or WebM), and select **Render MP4**. Without a recording, ARTSTUDIO exports an animated, silent MP4; it does not invent or synthesize a spoken voice. Up to 8 optional JPG, PNG or WebP photos can be used as scene backgrounds.
 
 ## Connect an AI model
 
