@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  background-color: #05070a;
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #05070a;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+@media print {
+  body {
+    background-color: #000000 !important;
+    color: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  @page {
+    margin: 2cm;
+  }
+}
+
+/* PDF Export Styles (No Tailwind colors to avoid html2canvas oklch errors) */
+.pdf-export {
+  background-color: #000000;
+  color: #cccccc;
+  font-family: "DM Sans", sans-serif;
+  padding: 40px;
+  width: 800px;
+}
+.pdf-export h1, .pdf-export h2, .pdf-export h3, .pdf-export h4 {
+  color: #ffffff;
+  font-weight: 500;
+  margin-top: 24px;
+  margin-bottom: 12px;
+}
+.pdf-export h1 { font-size: 32px; border-bottom: 1px solid #333333; padding-bottom: 12px; }
+.pdf-export h2 { font-size: 24px; border-bottom: 1px solid #222222; padding-bottom: 8px; }
+.pdf-export h3 { font-size: 20px; }
+.pdf-export p { margin-bottom: 16px; line-height: 1.6; }
+.pdf-export strong { color: #ffffff; font-weight: 600; }
+.pdf-export ul, .pdf-export ol { margin-bottom: 16px; padding-left: 24px; }
+.pdf-export li { margin-bottom: 8px; }
+.pdf-export a { color: #ffffff; text-decoration: underline; }
+.pdf-export table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+.pdf-export th, .pdf-export td { border: 1px solid #333333; padding: 8px; text-align: left; }
+.pdf-export th { background-color: #111111; color: #ffffff; }
+.pdf-export blockquote { border-left: 2px solid #333333; padding-left: 16px; color: #999999; font-style: italic; }
