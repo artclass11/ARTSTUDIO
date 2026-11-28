@@ -33,6 +33,7 @@ type RenderInput = {
   accentColor?: string;
   voiceover?: Buffer;
   voiceoverExtension?: string;
+  visualAssets?: Buffer[];
   outputPath: string;
 };
 
@@ -72,7 +73,7 @@ function safeColor(input?: string) {
   return /^#[0-9a-fA-F]{6}$/.test(input || "") ? input! : "#d6f17c";
 }
 
-function sceneSvg(input: RenderInput, scene: VideoScene, index: number, total: number, accent: string) {
+function sceneSvg(input: RenderInput, scene: VideoScene, index: number, total: number, accent: string, photoMode = false) {
   const heading = scene.heading || input.payload.title || "A story worth sharing";
   const body = scene.body || input.payload.hook || input.payload.script || "";
   const label = index === 0 ? "A BRAND STORY" : `SCENE ${String(index + 1).padStart(2, "0")}`;
@@ -91,7 +92,7 @@ function sceneSvg(input: RenderInput, scene: VideoScene, index: number, total: n
       <radialGradient id="glow"><stop offset="0%" stop-color="${accent}" stop-opacity=".24"/><stop offset="100%" stop-color="${accent}" stop-opacity="0"/></radialGradient>
       <pattern id="grain" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="3" r="1" fill="#ffffff" opacity=".07"/></pattern>
     </defs>
-    <rect width="1080" height="1920" fill="url(#bg)"/>
+    ${photoMode ? `<rect width="1080" height="1920" fill="#10150f" opacity=".62"/>` : `<rect width="1080" height="1920" fill="url(#bg)"/>`}
     <circle cx="870" cy="470" r="540" fill="url(#glow)"/>
     <circle cx="990" cy="1320" r="390" fill="none" stroke="${accent}" stroke-opacity=".12" stroke-width="2"/>
     <circle cx="990" cy="1320" r="300" fill="none" stroke="${accent}" stroke-opacity=".10" stroke-width="2"/>
@@ -176,8 +177,15 @@ export async function renderShortVideo(input: RenderInput) {
     for (let index = 0; index < scenes.length; index++) {
       const pngPath = path.join(tempDir, `scene-${index + 1}.png`);
       const segmentPath = path.join(tempDir, `segment-${index + 1}.mp4`);
-      const svg = sceneSvg(input, scenes[index], index, scenes.length, accent);
-      await sharp(Buffer.from(svg)).png().toFile(pngPath);
+      const photo = input.visualAssets?.length ? input.visualAssets[index % input.visualAssets.length] : undefined;
+      const svg = sceneSvg(input, scenes[index], index, scenes.length, accent, Boolean(photo));
+      if (photo) {
+        const background = await sharp(photo).rotate().resize(WIDTH, HEIGHT, { fit: "cover", position: "centre" })
+          .modulate({ brightness: 0.64, saturation: 0.86 }).png().toBuffer();
+        await sharp(background).composite([{ input: Buffer.from(svg) }]).png().toFile(pngPath);
+      } else {
+        await sharp(Buffer.from(svg)).png().toFile(pngPath);
+      }
 
       const duration = sceneSeconds[index];
       const filter = "zoompan=z='min(zoom+0.00055,1.055)':d=1:s=1080x1920:fps=30,format=yuv420p";
