@@ -29,7 +29,7 @@ const dbPath = process.env.ARTSTUDIO_DB_PATH || path.join(dataDir, "artstudio.db
 const db = new Database(dbPath);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
-db.exec(\`
+db.exec(`
   CREATE TABLE IF NOT EXISTS brand_profile (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     payload TEXT NOT NULL,
@@ -54,7 +54,7 @@ db.exec(\`
     platform_url TEXT, platform_post_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT
   );
-\`);
+`);
 
 const defaultBrand: Brand = {
   businessName: "Your business",
@@ -132,12 +132,12 @@ async function generateWithProvider(row: ProviderRow, system: string, prompt: st
         body: JSON.stringify({ model: row.model, max_tokens: 2600, system, messages: [{ role: "user", content: prompt }] })
       });
       const data = await readProviderResponse(response);
-      return (data.content || []).filter((part:any) => part.type === "text").map((part:any) => part.text).join("\\n");
+      return (data.content || []).filter((part:any) => part.type === "text").map((part:any) => part.text).join("\n");
     }
     if (row.kind === "google") {
       const model = encodeURIComponent(row.model);
       const endpoint = row.base_url || "https://generativelanguage.googleapis.com/v1beta";
-      const response = await fetch(endpoint.replace(/\\/$/, "") + "/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
+      const response = await fetch(endpoint.replace(/\/$/, "") + "/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
         method: "POST", signal: controller.signal, headers: { "content-type": "application/json" },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
@@ -146,10 +146,10 @@ async function generateWithProvider(row: ProviderRow, system: string, prompt: st
         })
       });
       const data = await readProviderResponse(response);
-      return (data.candidates?.[0]?.content?.parts || []).map((part:any) => part.text || "").join("\\n");
+      return (data.candidates?.[0]?.content?.parts || []).map((part:any) => part.text || "").join("\n");
     }
     const defaultBase = row.kind === "ollama" ? "http://127.0.0.1:11434/v1" : "https://api.openai.com/v1";
-    const base = (row.base_url || defaultBase).replace(/\\/$/, "");
+    const base = (row.base_url || defaultBase).replace(/\/$/, "");
     const endpoint = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
     const headers: Record<string,string> = { "content-type": "application/json" };
     if (key) headers.Authorization = "Bearer " + key;
@@ -169,7 +169,7 @@ async function generateWithProvider(row: ProviderRow, system: string, prompt: st
 }
 
 function extractJson(text: string): any {
-  const cleaned = text.trim().replace(/^\\s*\\x60\\x60\\x60(?:json)?/i, "").replace(/\\x60\\x60\\x60\\s*$/, "");
+  const cleaned = text.trim().replace(/^\s*\x60\x60\x60(?:json)?/i, "").replace(/\x60\x60\x60\s*$/, "");
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("The model did not return the requested structured content. Try another model or simplify the brief.");
@@ -187,7 +187,7 @@ function contentSystem(brand: Brand, format: string, platform: string) {
     "For carousel, create 5 to 7 slides. For a reel or short video, write a spoken script and visual direction. For a single post or story, slides may be empty.",
     "Brand profile: " + JSON.stringify(brand),
     "Requested platform: " + platform + ". Requested format: " + format + "."
-  ].join("\\n");
+  ].join("\n");
 }
 async function connectMcp(url: string, bearerToken = "") {
   const parsed = new URL(url);
@@ -333,7 +333,7 @@ app.post("/api/content/generate", async (req, res) => {
     const row = getProvider(String(providerId));
     const brand = getBrand();
     const prompt = "Create content for this business brief: " + String(brief).slice(0,3000) +
-      "\\nMake the content specific to the business and audience. Do not make up facts or offers.";
+      "\nMake the content specific to the business and audience. Do not make up facts or offers.";
     const raw = await generateWithProvider(row, contentSystem(brand, String(format), String(platform)), prompt);
     const payload = extractJson(raw);
     const id = crypto.randomUUID();
