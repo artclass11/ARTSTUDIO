@@ -11,7 +11,7 @@
       "visibility": "private"
     }
   },
-  "postCreateCommand": "npm install",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-extra && npm install",
   "postStartCommand": "npm run dev",
   "customizations": {
     "vscode": {
