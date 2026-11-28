@@ -14,12 +14,12 @@ type Brand = {
 };
 type ContentPayload = {
   title?:string; hook?:string; caption?:string; hashtags?:string[]; cta?:string;
-  script?:string; visualDirection?:string; slides?:{heading:string;body:string}[];
+  script?:string; visualDirection?:string; slides?:{heading:string;body:string}[]; videoScenes?:{heading?:string;body?:string;visual?:string;seconds?:number}[];
 };
 type ContentItem = {
   id:string; platform:string; format:string; brief:string; payload:ContentPayload;
   status:string; created_at:string; scheduled_at?:string; platform_url?:string;
-  last_error?:string; model?:string;
+  last_error?:string; model?:string; rendered_video_url?:string; video_duration?:number; has_voiceover?:boolean;
 };
 type Provider = {id:string;name:string;kind:string;base_url:string;model:string};
 type McpServer = {id:string;name:string;url:string;tools:any[]};
@@ -80,7 +80,7 @@ export default function App() {
   const [mcpForm,setMcpForm] = useState({name:"",url:"",bearerToken:""});
   const [mcpLoading,setMcpLoading] = useState(false);
   const [scheduleAt,setScheduleAt] = useState("");
-  const [demoLoading,setDemoLoading] = useState(false);
+  const [demoLoading,setDemoLoading] = useState(false);\n  const [renderingVideoId,setRenderingVideoId] = useState("");\n  const [voiceoverFiles,setVoiceoverFiles] = useState<Record<string,File>>({});
 
   const refresh = async () => {
     const [b,p,m,c,s] = await Promise.all([
@@ -138,6 +138,29 @@ export default function App() {
     try {const r=await api("/api/content/"+id+"/publish",{method:"POST",body:"{}"});setMessage(r.status==="sent"?"Publication confirmed by the bridge.":"Request accepted, waiting for platform confirmation.");await refresh();}
     catch(e:any){setError(e.message);setMessage("");await refresh();}
   };
+  const renderVideo = async (item:ContentItem) => {
+    setRenderingVideoId(item.id);setError("");setMessage("");
+    try {
+      const file = voiceoverFiles[item.id];
+      let voiceoverDataUrl = "";
+      if (file) {
+        if (file.size > 24 * 1024 * 1024) throw new Error("Keep the voiceover file under 24 MB.");
+        voiceoverDataUrl = await new Promise<string>((resolve,reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Could not read the selected voiceover file."));
+          reader.readAsDataURL(file);
+        });
+      }
+      const rendered = await api("/api/content/"+encodeURIComponent(item.id)+"/render-video",{
+        method:"POST",body:JSON.stringify({voiceoverDataUrl})
+      });
+      await refresh();
+      setMessage(rendered.hasVoiceover ? "MP4 तयार आहे — नैसर्गिक व्हॉइसओव्हरसह." : "MP4 तयार आहे. हा व्हिडिओ सध्या silent आहे; voiceover जोडून पुन्हा render करू शकता.");
+    } catch(e:any) { setError(e.message); }
+    finally { setRenderingVideoId(""); }
+  };
+
   const loadTukaramDemo = async () => {
     setDemoLoading(true);setError("");setMessage("");
     try {
@@ -199,7 +222,7 @@ export default function App() {
 
         <div className="mx-auto max-w-[1180px] px-5 py-7 md:px-9 md:py-10">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-            <div><div className="eyebrow mb-2">ARTSTUDIO WORKSPACE</div><h1 className="display-font text-3xl font-extrabold tracking-tight md:text-[38px]">{section==="create"?"Make something people remember.":section==="brand"?"Make it sound like you.":section==="demo"?"Explore a Marathi demo.":section==="connect"?"Bring your favourite tools.":"One place for what goes live."}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#9da294]">{section==="create"?"Tell us what your business needs today. ARTSTUDIO will shape it around your brand.":section==="brand"?"Share a few simple details once. Every new post will use your business identity.":section==="demo"?"A ready-made Marathi content pack based on Sant Tukaram Gatha.":section==="connect"?"Choose your AI model and connect useful tools. Your API keys stay on your server.":"Review drafts, schedule them, and send them through your publishing bridge."}</p></div>
+            <div><div className="eyebrow mb-2">ARTSTUDIO WORKSPACE</div><h1 className="display-font text-3xl font-extrabold tracking-tight md:text-[38px]">{section==="create"?"Make something people remember.":section==="video"?"Turn a script into a real video.":section==="brand"?"Make it sound like you.":section==="demo"?"Explore a Marathi demo.":section==="connect"?"Bring your favourite tools.":"One place for what goes live."}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#9da294]">{section==="create"?"Tell us what your business needs today. ARTSTUDIO will shape it around your brand.":section==="video"?"Render 1080×1920 MP4 Reels and Shorts from your scripts. Add a real voice recording for narration.":section==="brand"?"Share a few simple details once. Every new post will use your business identity.":section==="demo"?"A ready-made Marathi content pack based on Sant Tukaram Gatha, including two renderable video drafts.":section==="connect"?"Choose your AI model and connect useful tools. Your API keys stay on your server.":"Review drafts, schedule them, and send them through your publishing bridge."}</p></div>
             <div className="flex items-center gap-2 rounded-full border border-[#34372f] bg-[#181a16] px-3 py-2 text-xs text-[#c1c7b6]"><span className="h-2 w-2 rounded-full bg-[#d6f17c]"/>{providers.length} AI model{providers.length===1?"":"s"} connected</div>
           </div>
 
@@ -292,16 +315,16 @@ export default function App() {
                 <div>
                   <div className="eyebrow mb-2">ARTSTUDIO · MARATHI DEMO</div>
                   <h2 className="display-font text-3xl font-extrabold">संत तुकाराम गाथा</h2>
-                  <p className="mt-3 max-w-2xl text-sm leading-7 text-[#aab1a0]">पहिल्या डेमोसाठी संत तुकाराम महाराजांच्या ‘जे का रंजले गांजले’ या अभंगावर आधारित मराठी पोस्ट, कॅरोसेल आणि दोन शॉर्ट-व्हिडिओ स्क्रिप्ट्स तयार केल्या आहेत. प्रत्येक ड्राफ्टमध्ये मूळ स्रोत आणि स्वतंत्र भावार्थ दिला आहे.</p>
+                  <p className="mt-3 max-w-2xl text-sm leading-7 text-[#aab1a0]">पहिल्या डेमोसाठी संत तुकाराम महाराजांच्या ‘जे का रंजले गांजले’ या अभंगावर आधारित मराठी पोस्ट, कॅरोसेल आणि दोन व्हिडिओ ड्राफ्ट्स तयार केले आहेत. Video Studio मधून त्यांचे MP4 व्हिडिओ तयार करा.</p>
                   <a href="https://archive.org/details/sant-tukaram-gatha" target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[#d6f17c]">मूळ गाथा पाहा <ExternalLink size={14}/></a>
                   <div className="mt-6 flex flex-wrap gap-2">
                     <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">मराठी</span>
                     <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">१ सोशल पोस्ट</span>
                     <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">१ कॅरोसेल</span>
-                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">२ व्हिडिओ स्क्रिप्ट्स</span>
+                    <span className="rounded-full bg-[#262a21] px-3 py-1.5 text-xs text-[#c7ceb9]">२ MP4-ready व्हिडिओ</span>
                   </div>
                   <button className="btn-primary mt-6 inline-flex items-center gap-2" onClick={loadTukaramDemo} disabled={demoLoading}>{demoLoading?<LoaderCircle size={16} className="animate-spin"/>:<Plus size={16}/>}डेमो ड्राफ्ट्स जोडा</button>
-                  <p className="mt-3 text-xs leading-5 text-[#828a7a]">डेमो तुमच्या कंटेंट क्यूमध्ये ड्राफ्ट म्हणून जोडला जाईल. विद्यमान कस्टम ब्रँड प्रोफाइल बदलला जाणार नाही.</p>
+                  <p className="mt-3 text-xs leading-5 text-[#828a7a]">डेमो तुमच्या कंटेंट क्यूमध्ये ड्राफ्ट म्हणून जोडला जाईल. विद्यमान कस्टम ब्रँड प्रोफाइल बदलला जाणार नाही.</p><button className="btn-quiet mt-3 inline-flex items-center gap-2" onClick={()=>setSection("video")}><Clapperboard size={15}/>Video Studio उघडा</button>
                 </div>
                 <div className="rounded-2xl border border-[#373b30] bg-[#141611] p-5">
                   <div className="eyebrow mb-3">DEMO THEME</div>
@@ -319,6 +342,36 @@ export default function App() {
               <div className="panel p-5"><div className="eyebrow mb-2">04 · YOUTUBE SHORT</div><h3 className="font-bold">मन लोण्यासारखं मऊ असावं</h3><p className="mt-2 text-sm leading-6 text-[#aeb5a4]">४५–६० सेकंदांची मराठी स्क्रिप्ट, दृश्य योजना आणि शेवटचा स्रोत क्रेडिट.</p><div className="mt-4 rounded-xl bg-[#141611] p-4 text-sm leading-6 text-[#d5d9cc]">“कोमल मन म्हणजे कमकुवतपणा नाही; ती खरी ताकद आहे.” — रोजच्या वागण्यात करुणा आणण्याचा विचार.</div></div>
             </div>
             <div className="rounded-2xl border border-[#34382f] bg-[#171a14] p-4 text-xs leading-5 text-[#9ba291]">स्रोत नोंद: Internet Archive वरील ‘संत तुकाराम गाथा’ आयटममध्ये मराठी भाषा आणि Public Domain Mark 1.0 अशी नोंद दिसते. डेमोमध्ये अभंगाच्या मर्यादित ओळी व स्वतंत्र भावार्थ वापरले आहेत. अंतिम व्यावसायिक वापरापूर्वी निवडलेल्या स्कॅन/आवृत्तीची नोंद स्वतः तपासा.</div>
+          </div>}
+          {section==="video" && <div className="space-y-6">
+            <section className="panel p-5 md:p-7">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#d6f17c]/10 text-[#d6f17c]"><Clapperboard size={21}/></div>
+                <div><div className="eyebrow mb-2">LOCAL VIDEO STUDIO</div><h2 className="text-xl font-bold">Script → vertical MP4</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-[#aeb5a4]">ARTSTUDIO renders animated 1080×1920 scene cards with gentle camera motion and your brand identity. Select a natural voice recording to include narration. The renderer runs locally with FFmpeg; no video-generation credits or paid render API are used.</p></div>
+              </div>
+              <div className="mt-5 rounded-xl border border-[#34382f] bg-[#141611] p-4 text-xs leading-5 text-[#9ba291]">Voice is optional. Without an audio file the exported MP4 is silent. ARTSTUDIO does not claim to synthesize a natural Marathi voice yet. Install FFmpeg in your environment before rendering.</div>
+            </section>
+            {items.filter(item=>["reel","short","video"].includes(item.format.toLowerCase())).length ? items.filter(item=>["reel","short","video"].includes(item.format.toLowerCase())).map(item=><section key={item.id} className="panel p-5 md:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0"><div className="eyebrow mb-2">{item.platform} · {item.format.toUpperCase()}</div><h3 className="text-lg font-bold">{item.payload?.title || item.brief}</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#aeb5a4]">{item.payload?.script || item.payload?.hook || item.brief}</p></div>
+                <Status value={item.status}/>
+              </div>
+              <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
+                <div>
+                  {item.rendered_video_url ? <div className="space-y-3">
+                    <video className="max-h-[620px] w-full rounded-xl border border-[#34382f] bg-black" src={item.rendered_video_url} controls playsInline/>
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-[#9da494]"><span>{item.video_duration || 0}s</span><span>{item.has_voiceover?"Voiceover included":"Silent video"}</span><a className="font-semibold text-[#d6f17c]" href={item.rendered_video_url} download>Download MP4</a></div>
+                  </div> : <div className="flex aspect-[9/16] max-h-[430px] items-center justify-center rounded-xl border border-dashed border-[#42483a] bg-[#13150f] p-6 text-center"><div><Clapperboard className="mx-auto text-[#d6f17c]" size={28}/><p className="mt-3 font-semibold">MP4 not rendered yet</p><p className="mt-1 text-xs text-[#858c7d]">Your scene design will be generated from this script.</p></div></div>}
+                </div>
+                <div className="flex flex-col gap-3">
+                  <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"voice-"+item.id}>Optional voiceover recording</label>
+                  <input id={"voice-"+item.id} className="field text-xs" type="file" accept="audio/*" onChange={e=>{const selected=e.target.files?.[0];setVoiceoverFiles(old=>{const next={...old};if(selected)next[item.id]=selected;else delete next[item.id];return next;});}}/>
+                  <p className="text-xs leading-5 text-[#858c7d]">{voiceoverFiles[item.id]?.name || "MP3, WAV, M4A, OGG or WebM · max 24 MB"}</p>
+                  <button className="btn-primary mt-auto flex items-center justify-center gap-2" onClick={()=>renderVideo(item)} disabled={renderingVideoId===item.id}>{renderingVideoId===item.id?<LoaderCircle className="animate-spin" size={16}/>:<Clapperboard size={16}/>} {renderingVideoId===item.id?"Rendering MP4…":"Render MP4"}</button>
+                  <p className="text-[11px] leading-5 text-[#777f70]">Re-render after selecting a new voiceover to replace the previous video file.</p>
+                </div>
+              </div>
+            </section>) : <section className="panel p-10 text-center"><Clapperboard className="mx-auto text-[#d6f17c]" size={28}/><h3 className="mt-4 font-bold">No video drafts yet</h3><p className="mt-2 text-sm text-[#8d9485]">Load the Sant Tukaram demo pack or create a Reel / Short draft first.</p><button className="btn-primary mt-4" onClick={()=>setSection("demo")}>Open Marathi demo</button></section>}
           </div>}
           {section==="publishing" && <div className="space-y-6">
             <div className="grid gap-4 md:grid-cols-3">
