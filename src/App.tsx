@@ -80,7 +80,10 @@ export default function App() {
   const [mcpForm,setMcpForm] = useState({name:"",url:"",bearerToken:""});
   const [mcpLoading,setMcpLoading] = useState(false);
   const [scheduleAt,setScheduleAt] = useState("");
-  const [demoLoading,setDemoLoading] = useState(false);\n  const [renderingVideoId,setRenderingVideoId] = useState("");\n  const [voiceoverFiles,setVoiceoverFiles] = useState<Record<string,File>>({});\n  const [visualFiles,setVisualFiles] = useState<Record<string,File[]>>({});
+  const [demoLoading,setDemoLoading] = useState(false);
+  const [renderingVideoId,setRenderingVideoId] = useState("");
+  const [voiceoverFiles,setVoiceoverFiles] = useState<Record<string,File>>({});
+  const [visualFiles,setVisualFiles] = useState<Record<string,File[]>>({});
 
   const refresh = async () => {
     const [b,p,m,c,s] = await Promise.all([
