@@ -450,7 +450,7 @@ app.post("/api/content/:id/render-video", async (req, res) => {
     let visualBytes = 0;
     for (const visualDataUrl of visualDataUrls) {
       if (typeof visualDataUrl !== "string" || visualDataUrl.length > 11_200_000) throw new Error("Each image must be under 8 MB.");
-      const visualMatch = visualDataUrl.match(/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+      const visualMatch = visualDataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
       if (!visualMatch) throw new Error("Use JPG, PNG or WebP images for video visuals.");
       const imageBytes = Buffer.from(visualMatch[2], "base64");
       visualBytes += imageBytes.length;
