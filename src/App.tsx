@@ -80,7 +80,7 @@ export default function App() {
   const [mcpForm,setMcpForm] = useState({name:"",url:"",bearerToken:""});
   const [mcpLoading,setMcpLoading] = useState(false);
   const [scheduleAt,setScheduleAt] = useState("");
-  const [demoLoading,setDemoLoading] = useState(false);\n  const [renderingVideoId,setRenderingVideoId] = useState("");\n  const [voiceoverFiles,setVoiceoverFiles] = useState<Record<string,File>>({});
+  const [demoLoading,setDemoLoading] = useState(false);\n  const [renderingVideoId,setRenderingVideoId] = useState("");\n  const [voiceoverFiles,setVoiceoverFiles] = useState<Record<string,File>>({});\n  const [visualFiles,setVisualFiles] = useState<Record<string,File[]>>({});
 
   const refresh = async () => {
     const [b,p,m,c,s] = await Promise.all([
@@ -152,8 +152,16 @@ export default function App() {
           reader.readAsDataURL(file);
         });
       }
+      const selectedVisuals = visualFiles[item.id] || [];
+      if (selectedVisuals.length > 8 || selectedVisuals.reduce((sum,file)=>sum+file.size,0) > 24 * 1024 * 1024) throw new Error("Choose up to 8 images with 24 MB total size.");
+      const visualDataUrls = await Promise.all(selectedVisuals.map(file=>new Promise<string>((resolve,reject)=>{
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Could not read one of the selected images."));
+        reader.readAsDataURL(file);
+      })));
       const rendered = await api("/api/content/"+encodeURIComponent(item.id)+"/render-video",{
-        method:"POST",body:JSON.stringify({voiceoverDataUrl})
+        method:"POST",body:JSON.stringify({voiceoverDataUrl,visualDataUrls})
       });
       await refresh();
       setMessage(rendered.hasVoiceover ? "MP4 तयार आहे — नैसर्गिक व्हॉइसओव्हरसह." : "MP4 तयार आहे. हा व्हिडिओ सध्या silent आहे; voiceover जोडून पुन्हा render करू शकता.");
@@ -364,7 +372,7 @@ export default function App() {
                   </div> : <div className="flex aspect-[9/16] max-h-[430px] items-center justify-center rounded-xl border border-dashed border-[#42483a] bg-[#13150f] p-6 text-center"><div><Clapperboard className="mx-auto text-[#d6f17c]" size={28}/><p className="mt-3 font-semibold">MP4 not rendered yet</p><p className="mt-1 text-xs text-[#858c7d]">Your scene design will be generated from this script.</p></div></div>}
                 </div>
                 <div className="flex flex-col gap-3">
-                  <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"voice-"+item.id}>Optional voiceover recording</label>
+                  <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"visual-"+item.id}>Business photos / product images</label>\n                  <input id={"visual-"+item.id} className="field text-xs" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e=>setVisualFiles(old=>({...old,[item.id]:Array.from(e.target.files || []).slice(0,8)}))}/>\n                  <p className="text-xs leading-5 text-[#858c7d]">{visualFiles[item.id]?.length ? visualFiles[item.id].length+" images selected" : "Optional · JPG, PNG or WebP · up to 8 images"}</p>\n                  <label className="text-sm font-semibold text-[#dfe2d8]" htmlFor={"voice-"+item.id}>Optional voiceover recording</label>
                   <input id={"voice-"+item.id} className="field text-xs" type="file" accept="audio/*" onChange={e=>{const selected=e.target.files?.[0];setVoiceoverFiles(old=>{const next={...old};if(selected)next[item.id]=selected;else delete next[item.id];return next;});}}/>
                   <p className="text-xs leading-5 text-[#858c7d]">{voiceoverFiles[item.id]?.name || "MP3, WAV, M4A, OGG or WebM · max 24 MB"}</p>
                   <button className="btn-primary mt-auto flex items-center justify-center gap-2" onClick={()=>renderVideo(item)} disabled={renderingVideoId===item.id}>{renderingVideoId===item.id?<LoaderCircle className="animate-spin" size={16}/>:<Clapperboard size={16}/>} {renderingVideoId===item.id?"Rendering MP4…":"Render MP4"}</button>
