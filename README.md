@@ -1,3 +1,24 @@
+# ARTSTUDIO — Business Content Engine
+
+A simple, personalized content engine for businesses to define a brand, connect an AI model and create on-brand media.
+
+<p align="center">
+<a href="https://github.com/artclass11/ARTSTUDIO/archive/refs/heads/main.zip"><img alt="Download Source ZIP" src="https://img.shields.io/badge/Download-Source%20ZIP-1F6FEB?style=for-the-badge"></a>
+<a href="https://codespaces.new/artclass11/ARTSTUDIO?quickstart=1"><img alt="Open Codespaces Demo" src="https://img.shields.io/badge/Open-Codespaces%20Demo-0F766E?style=for-the-badge"></a>
+<a href="https://www.instagram.com/amormagics/"><img alt="Contact Instagram" src="https://img.shields.io/badge/Contact-Instagram-C13584?style=for-the-badge"></a>
+</p>
+
+**Status:** Early product prototype. A Codespaces demo is available; direct production OAuth/publishing adapters for social platforms are not yet included.
+
+The source ZIP contains project files, not a prebuilt installer. A direct download button is shown only for an available release asset.
+
+**Interested in acquiring, licensing or partnering on this project?** [Contact @amormagics on Instagram](https://www.instagram.com/amormagics/).
+
+## Project documentation
+
+<details>
+<summary>Open full setup instructions, technical documentation and project details</summary>
+
 # ARTSTUDIO
 
 **A simple, personalized content engine for every business.**
@@ -78,3 +99,6 @@ Never commit `.env`, `data/`, API keys, OAuth tokens or the local encryption key
 ## License
 
 MIT
+
+
+</details>
